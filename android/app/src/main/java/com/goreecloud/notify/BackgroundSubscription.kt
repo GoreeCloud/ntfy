@@ -36,7 +36,10 @@ internal object BackgroundSession {
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS)
                 != PackageManager.PERMISSION_GRANTED) return false
-        if (!context.getSystemService(NotificationManager::class.java).areNotificationsEnabled()) return false
+        val manager = context.getSystemService(NotificationManager::class.java)
+        if (!manager.areNotificationsEnabled()) return false
+        // Check an existing disabled channel before accepting a session or starting a service.
+        if (manager.getNotificationChannel("notify_background")?.importance == NotificationManager.IMPORTANCE_NONE) return false
         startingOrRunning = true
         config = value
         mutable.value = State(active = true, status = "Starting background subscription")
