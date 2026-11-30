@@ -46,7 +46,7 @@ install(FILES packaging/org.goreecloud.Notify.desktop
     DESTINATION share/applications)
 
 install(FILES ../LICENSE ../README.md DESTINATION share/doc/goreecloud-notify)
-install(FILES ../docs/protocol.md DESTINATION share/doc/goreecloud-notify)
+install(FILES ../docs/protocol.md ../docs/gc-ui-MIT.txt DESTINATION share/doc/goreecloud-notify)
 
 # Qualification-only executable; never installed or distributed.
 option(NOTIFY_NATIVE_TESTS "Build isolated native protocol qualification harness" OFF)
