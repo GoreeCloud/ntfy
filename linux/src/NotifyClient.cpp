@@ -38,6 +38,7 @@ void NotifyClient::stop() {
     m_seen.clear();
     m_seenOrder.clear();
     m_sessionStart = 0;
+    m_lastAlert.invalidate();
     m_messages.clear();
     setStatus(QStringLiteral("Disconnected"));
     emit messagesChanged();
@@ -61,6 +62,8 @@ void NotifyClient::setTopic(const QString &value) {
     const auto cleaned = value.trimmed();
     if (m_topic == cleaned) return;
     m_topic = cleaned;
+    m_muted.clear();
+    emit alertPolicyChanged();
     resetConnectionState();
     emit settingsChanged();
 }
@@ -68,6 +71,20 @@ void NotifyClient::setDesktopAlertsEnabled(bool enabled) {
     if (m_desktopAlertsEnabled == enabled) return;
     m_desktopAlertsEnabled = enabled;
     emit desktopAlertsEnabledChanged();
+}
+void NotifyClient::setAlertMinimum(int value) {
+    if (value < 1 || value > 5 || m_alertMinimum == value) return;
+    m_alertMinimum = value;
+    emit alertPolicyChanged();
+}
+void NotifyClient::setMuted(const QString &name, bool muted) {
+    if (!topics(m_topic).contains(name) || m_muted.contains(name) == muted) return;
+    if (muted) m_muted.insert(name); else m_muted.remove(name);
+    emit alertPolicyChanged();
+}
+bool NotifyClient::allowsAlert(const QString &topic, int priority, qint64 time, qint64 start) const {
+    return m_desktopAlertsEnabled && topics(m_topic).contains(topic) && !m_muted.contains(topic)
+        && priority >= m_alertMinimum && priority <= 5 && time > start;
 }
 void NotifyClient::notifyDesktop() const {
     // D-Bus receives only generic text; never transmit topics, message
@@ -233,7 +250,11 @@ void NotifyClient::startTopic(const QString &name, const QSharedPointer<StreamSt
                 });
                 if (m_messages.size() > 50) m_messages.removeLast();
                 emit messagesChanged();
-                if (m_desktopAlertsEnabled && time > m_sessionStart) notifyDesktop();
+                if (allowsAlert(name, qBound(1, item.value(QStringLiteral("priority")).toInt(3), 5), time, m_sessionStart)
+                    && (!m_lastAlert.isValid() || m_lastAlert.elapsed() >= 3000)) {
+                    m_lastAlert.start();
+                    notifyDesktop();
+                }
             }
         }
     });

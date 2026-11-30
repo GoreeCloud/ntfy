@@ -59,6 +59,18 @@ int main(int argc, char *argv[]) {
     if (smoke) {
         const QVariantList sample{QVariantMap{{"title", "Garden"}, {"body", "Water"}, {"priority", 2}},
             QVariantMap{{"title", "Backup"}, {"body", "GARDEN"}, {"priority", 5}}};
+        client.setTopic("alpha,beta");
+        if (client.allowsAlert("alpha", 4, 100, 99)) return 5;
+        client.setDesktopAlertsEnabled(true);
+        client.setAlertMinimum(4);
+        client.setMuted("alpha", true);
+        if (client.allowsAlert("alpha", 5, 100, 99) ||
+            client.allowsAlert("beta", 3, 100, 99) ||
+            client.allowsAlert("beta", 4, 99, 99) ||
+            !client.allowsAlert("beta", 4, 100, 99)) return 5;
+        client.setDesktopAlertsEnabled(false);
+        client.setAlertMinimum(1);
+        client.setTopic("general");
         if (client.topics("alpha, beta") != QStringList{"alpha", "beta"} ||
             !client.topics("alpha,alpha").isEmpty() || !client.topics("alpha,*").isEmpty()) return 4;
         if (client.filterMessages(" garden ", 1, sample).size() != 2 ||

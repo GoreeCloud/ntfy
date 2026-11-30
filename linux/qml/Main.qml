@@ -19,7 +19,7 @@ ApplicationWindow {
     property string selectedPublishTopic: ""
     property var subscribedTopics: notify.topics(topicInput.text)
     property var filteredMessages: notify.filterMessages(searchInput.text, minimumPriority.currentIndex + 1, notify.messages, topicFilter.currentIndex > 0 ? topicFilter.currentText : "")
-    onConnectedChanged: if (!connected) { searchInput.clear(); minimumPriority.currentIndex = 0; topicFilter.currentIndex = 0; publishTarget.currentIndex = -1; selectedPublishTopic = "" }
+    onConnectedChanged: if (!connected) { notify.desktopAlertsEnabled = false; notify.alertMinimum = 1; for (var i = 0; i < root.subscribedTopics.length; ++i) notify.setMuted(root.subscribedTopics[i], false); searchInput.clear(); minimumPriority.currentIndex = 0; topicFilter.currentIndex = 0; publishTarget.currentIndex = -1; selectedPublishTopic = "" }
 
     onClosing: function(close) {
         if (keepInTray && trayAvailable && connected) {
@@ -138,6 +138,31 @@ ApplicationWindow {
                         onToggled: notify.desktopAlertsEnabled = checked
                     }
                     Item { Layout.fillWidth: true }
+                }
+                RowLayout {
+                    visible: notify.desktopAlertsEnabled
+                    Label { text: "Alert minimum priority"; color: GoreeTokens.softText }
+                    ComboBox {
+                        model: ["Minimum", "Low", "Default", "High", "Urgent"]
+                        currentIndex: notify.alertMinimum - 1
+                        onActivated: notify.alertMinimum = currentIndex + 1
+                        Accessible.name: "Alert minimum priority"
+                    }
+                }
+                Flow {
+                    Layout.fillWidth: true
+                    visible: root.connected && notify.desktopAlertsEnabled
+                    spacing: 8
+                    Repeater {
+                        model: root.subscribedTopics
+                        delegate: CheckBox {
+                            required property string modelData
+                            text: "Mute #" + modelData
+                            checked: notify.mutedTopics.indexOf(modelData) >= 0
+                            onToggled: notify.setMuted(modelData, checked)
+                            Accessible.name: text
+                        }
+                    }
                 }
                 Switch {
                     text: "Keep receiving in system tray when closed"
@@ -264,7 +289,7 @@ ApplicationWindow {
                             model: ["All", "Low", "Default", "High", "Urgent"]
                             Accessible.name: "Minimum priority"
                         }
-                        Button { text: "Clear"; onClicked: { searchInput.clear(); minimumPriority.currentIndex = 0; topicFilter.currentIndex = 0; publishTarget.currentIndex = -1; selectedPublishTopic = "" } }
+                        Button { text: "Clear"; onClicked: { searchInput.clear(); minimumPriority.currentIndex = 0; topicFilter.currentIndex = 0 } }
                     }
                     Label {
                         visible: root.filteredMessages.length === 0
