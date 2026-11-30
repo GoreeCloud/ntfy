@@ -86,6 +86,18 @@ def main():
             records = [json.loads(line) for line in response if line.strip()]
             assert [x["id"] for x in records if x.get("event") == "message"] == [second["id"]]
         print("PASS cursor replay")
+        # ntfy live streams may replay older cached events even with an ID
+        # cursor. Require topic isolation and tolerate only previously seen IDs.
+        def next_new_message(stream, topic, known):
+            for _ in range(12):
+                event = json.loads(stream.readline())
+                if event.get("event") != "message":
+                    continue
+                assert event.get("topic") == topic
+                if event.get("id") not in known:
+                    return event
+            raise AssertionError("No new message within bounded replay")
+
         # Independent subscriptions: one topic's cursor must not advance another.
         with request("/qualification/json?since=" + second["id"], token) as primary, \
                 request("/secondary/json?since=10m", token) as secondary:
@@ -93,11 +105,11 @@ def main():
             assert json.loads(secondary.readline())["event"] == "open"
             with request("/", token, {"topic": "secondary", "message": "third"}) as response:
                 third = json.load(response)
-            live = json.loads(secondary.readline())
+            live = next_new_message(secondary, "secondary", set())
             assert live["id"] == third["id"] and live["topic"] == "secondary"
             with request("/", token, {"topic": "qualification", "message": "fourth"}) as response:
                 fourth = json.load(response)
-            live = json.loads(primary.readline())
+            live = next_new_message(primary, "qualification", {first["id"], second["id"]})
             assert live["id"] == fourth["id"] and live["topic"] == "qualification"
         with request("/", token, {"topic": "secondary", "message": "fifth"}) as response:
             fifth = json.load(response)
