@@ -31,3 +31,7 @@ Multi-topic admission: 1–8 unique ASCII topic names, each 1–64 characters, c
 ## Native Linux TLS qualification
 
 The CI-only C++ harness links the actual NotifyClient and uses a synthetic loopback HTTPS fixture with an ephemeral certificate. It checks rejection of untrusted and wrong-host certificates, manual redirect refusal, independent reconnect cursors, duplicates and wrong-topic frames, HTTP 403 isolation, and explicit publish during concurrent streams. The trusted fixture CA is scoped to the test process, not the installed client or OS. The harness is not installed. This is not production-server, Android TLS, or physical desktop acceptance.
+
+## Per-topic alert consent
+
+Alert delivery is separate from inbox filtering: optional generic OS alerts, per-topic mute, minimum priority, and a three-second monotonic global throttle. Muted and throttled messages still appear in the bounded inbox. Android background policy is snapshotted on explicit start; disconnect to change it. Linux policy is live during a session. No topic or message content is sent to the OS notification subsystem. Policy is not persisted. Replay timestamps are server-controlled and clock skew remains a limitation.
