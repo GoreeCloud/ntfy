@@ -1,0 +1,21 @@
+# GoreeCloud Notify
+
+Native Android and Linux clients for a user-managed [ntfy](https://ntfy.sh/) server. **Development preview; not a production or emergency-alert client.**
+
+- Android: Kotlin and Jetpack Compose, GoreeCloud UI palette adapter.
+- Linux: Qt Quick 6.12 and D-Bus desktop notifications.
+- Connect explicitly to an HTTPS origin using a scoped ntfy access token, select one topic, browse cached messages from the preceding ten minutes (up to 50 displayed), and publish text with a title and priority.
+- Opt-in generic OS alerts while the application is active. Tokens and inbox are session-memory only; no telemetry, Firebase, third-party relay, or automatic URL/action execution.
+- Both clients use ntfy JSON polling and JSON publish, not a separate GoreeCloud server. Polling is not background push and is not reliable for uncached messages.
+
+## Build
+
+Android: JDK 17+, Android SDK 36. Run `cd android && ./gradlew :app:assembleDebug`. Debug APK only; release signing and hardware acceptance pending.
+
+Linux: Qt 6.12.0 Quick, QuickControls2, Network and DBus, CMake 3.26+, C++17. Run `cmake -S linux -B build/linux && cmake --build build/linux`. Launch `build/linux/goreecloud-notify`.
+
+Use a private HTTPS ntfy instance with topic ACLs and least-privilege access tokens. No server is preselected or contacted without explicit input. Do not rely on this preview for urgent or emergency delivery.
+
+## Provenance and licensing
+
+Apache-2.0 GoreeCloud client code adapted from preserved local November 25 source, Android 7f6aeb7066bcc047c8b808eedacf501c87716e8d and Linux 5f94c5e9b724d27a09bf12daee09210517faab4a. The previous custom backend, CLI and web client are deliberately excluded; no ntfy implementation source is copied. GoreeCloud UI source and tokens are MIT-licensed and separately attributed in docs. Dependencies retain their licenses. See [protocol and limitations](docs/protocol.md).

@@ -1,0 +1,121 @@
+package com.goreecloud.notify
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.io.ByteArrayOutputStream
+import java.nio.charset.StandardCharsets
+
+data class Notice(
+    val id: String,
+    val title: String,
+    val body: String,
+    val priority: Int,
+    val createdAt: String
+)
+
+object NotifyApi {
+    private val topicPattern = Regex("^[a-zA-Z0-9_-]{1,64}$")
+    private const val MAX_HISTORY_BYTES = 2 * 1024 * 1024
+
+    // A bounded response reader avoids memory exhaustion from an endpoint
+    // which ignores the requested history limit.
+    internal fun readBounded(connection: HttpURLConnection): String {
+        val output = ByteArrayOutputStream()
+        val buffer = ByteArray(8192)
+        connection.inputStream.use { input ->
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                require(output.size() + count <= MAX_HISTORY_BYTES) {
+                    "History response exceeded its safe size limit"
+                }
+                output.write(buffer, 0, count)
+            }
+        }
+        return output.toString(StandardCharsets.UTF_8.name())
+    }
+
+    internal fun connect(
+        server: String,
+        token: String,
+        topic: String,
+        suffix: String,
+        method: String
+    ): HttpURLConnection {
+        require(token.length in 1..256 && token.all { it.code in 33..126 }) {
+            "Enter a private 1-256-character token with no whitespace"
+        }
+        require(topicPattern.matches(topic)) { "Topic may only contain letters, numbers, - or _" }
+        val base = URL(server.trimEnd('/'))
+        require(base.protocol == "https" && base.host.isNotBlank() && base.userInfo == null &&
+            (base.path.isEmpty() || base.path == "/") && base.query == null && base.ref == null) {
+            "Use an HTTPS server origin without a path, query or credentials"
+        }
+        val url = URL(base.toString().trimEnd('/') + suffix)
+        return (url.openConnection() as HttpURLConnection).apply {
+            requestMethod = method
+            connectTimeout = 10_000
+            readTimeout = 10_000
+            useCaches = false
+            instanceFollowRedirects = false
+            setRequestProperty("Authorization", "Bearer $token")
+            setRequestProperty("Accept", "application/json")
+        }
+    }
+
+    suspend fun history(server: String, token: String, topic: String): List<Notice> =
+        withContext(Dispatchers.IO) {
+            val connection = connect(server, token, topic, "/$topic/json?poll=1&since=10m", "GET")
+            try {
+                val code = connection.responseCode
+                require(code == 200) { "History request failed (HTTP $code)" }
+                val response = readBounded(connection)
+                response.lineSequence().filter { it.isNotBlank() }.map { JSONObject(it) }
+                    .filter { it.optString("event") == "message" && it.optString("topic") == topic && it.optString("id").isNotBlank() }
+                    .map { item ->
+                    Notice(
+                        id = item.getString("id"),
+                        title = item.optString("title"),
+                        body = item.optString("message"),
+                        priority = item.optInt("priority", 3),
+                        createdAt = java.time.Instant.ofEpochSecond(item.optLong("time")).toString()
+                    )
+                }.toList().distinctBy { it.id }.takeLast(50).asReversed()
+            } finally {
+                connection.disconnect()
+            }
+        }
+
+    suspend fun publish(
+        server: String,
+        token: String,
+        topic: String,
+        title: String,
+        body: String,
+        priority: Int
+    ) = withContext(Dispatchers.IO) {
+        require(body.isNotBlank() && body.length <= 4096) { "Enter a message up to 4096 characters" }
+        require(title.length <= 160 && priority in 1..5) { "Invalid title or priority" }
+        val connection = connect(server, token, topic, "/", "POST")
+        try {
+            connection.doOutput = true
+            connection.setRequestProperty("Content-Type", "application/json")
+            val payload = JSONObject()
+                .put("title", title)
+                .put("message", body)
+                .put("topic", topic)
+                .put("priority", priority)
+                .toString()
+            val bytes = payload.toByteArray(StandardCharsets.UTF_8)
+            connection.setFixedLengthStreamingMode(bytes.size)
+            connection.outputStream.use { it.write(bytes) }
+            val code = connection.responseCode
+            require(code == 200) { "Publish request failed (HTTP $code)" }
+        } finally {
+            connection.disconnect()
+        }
+    }
+}
