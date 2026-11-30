@@ -52,6 +52,13 @@ private fun paletteScheme(t: Map<String, Long>, dark: Boolean): ColorScheme {
         background = c("canvas"), onBackground = c("text"),
         surface = c("surface"), onSurface = c("text"),
         surfaceVariant = c("surface-tonal"), onSurfaceVariant = c("text-soft"),
+        // Material 3 Expressive reads container roles for many surfaces.
+        // Always use GC UI's canonical colors, not library defaults.
+        surfaceContainerLowest = c("surface"),
+        surfaceContainerLow = c("surface"),
+        surfaceContainer = c("surface-tonal"),
+        surfaceContainerHigh = c("surface-tonal"),
+        surfaceContainerHighest = c("surface-tonal"),
         outline = c("outline"), outlineVariant = c("outline-soft"),
         error = c("negative"), onError = c("on-negative"),
         surfaceTint = c("brand")
@@ -64,7 +71,6 @@ private fun paletteScheme(t: Map<String, Long>, dark: Boolean): ColorScheme {
  * preferences by the consuming application. No storage, network or tracking here.
  */
 @Composable
-@Suppress("UNUSED_PARAMETER")
 fun GoreeCloudExpressiveTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     accent: GoreeAccent = GoreeAccent.Iris,
@@ -92,7 +98,7 @@ fun GoreeCloudExpressiveTheme(
             colorScheme = scheme,
             typography = Typography(),
             shapes = GoreeShapes,
-            // Material3 1.4.0 exposes MotionScheme only internally; motion support is pending.
+            motionScheme = if (reduceMotion) MotionScheme.standard() else MotionScheme.expressive(),
             content = content
         )
     }

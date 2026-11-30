@@ -2,7 +2,7 @@
 
 Native Android and Linux clients for a user-managed [ntfy](https://ntfy.sh/) server. **Development preview; not a production or emergency-alert client.**
 
-- Android: Kotlin and Jetpack Compose, GoreeCloud UI palette adapter.
+- Android: Kotlin and Jetpack Compose, GoreeCloud UI Material 3 Expressive theme and floating navigation. See [native interface refresh](docs/android-modern-ui.md).
 - Linux: Qt Quick 6.12 and D-Bus desktop notifications.
 - Connect explicitly to an HTTPS origin using a scoped ntfy access token, select up to eight comma-separated topics, receive independent live JSON streams with initial ten-minute replay and reconnect cursor (up to 50 displayed), and publish text with a title and priority to an explicitly selected subscribed topic.
 - Opt-in generic OS alerts while the application is active. Tokens and inbox are session-memory only; no telemetry, Firebase, third-party relay, or automatic URL/action execution.
