@@ -16,8 +16,10 @@ ApplicationWindow {
     property bool compact: width < 820
     property bool connected: false
     property bool keepInTray: false
-    property var filteredMessages: notify.filterMessages(searchInput.text, minimumPriority.currentIndex + 1, notify.messages)
-    onConnectedChanged: if (!connected) { searchInput.clear(); minimumPriority.currentIndex = 0 }
+    property string selectedPublishTopic: ""
+    property var subscribedTopics: notify.topics(topicInput.text)
+    property var filteredMessages: notify.filterMessages(searchInput.text, minimumPriority.currentIndex + 1, notify.messages, topicFilter.currentIndex > 0 ? topicFilter.currentText : "")
+    onConnectedChanged: if (!connected) { searchInput.clear(); minimumPriority.currentIndex = 0; topicFilter.currentIndex = 0; publishTarget.currentIndex = -1; selectedPublishTopic = "" }
 
     onClosing: function(close) {
         if (keepInTray && trayAvailable && connected) {
@@ -106,13 +108,14 @@ ApplicationWindow {
                     }
                     ColumnLayout {
                         Layout.preferredWidth: 170
-                        Label { text: "Topic"; color: GoreeTokens.softText }
+                        Label { text: "Topics (up to 8)"; color: GoreeTokens.softText }
                         TextField {
                             Layout.fillWidth: true
                             id: topicInput
                             text: "general"
                             enabled: !root.connected
-                            Accessible.name: "Topic"
+                            Accessible.name: "Comma-separated topics"
+                            maximumLength: 600
 
                         }
                     }
@@ -121,7 +124,7 @@ ApplicationWindow {
                     Layout.fillWidth: true
                     Button {
                         text: root.connected ? "Disconnect" : "Connect"
-                        enabled: !notify.publishing && (root.connected || (serverInput.text.length > 0 && tokenInput.text.length > 0 && topicInput.text.length > 0))
+                        enabled: !notify.publishing && (root.connected || (serverInput.text.length > 0 && tokenInput.text.length > 0 && root.subscribedTopics.length > 0))
                         onClicked: {
                             if (root.connected) { root.connected = false; notify.stop(); notify.apiToken = ""; tokenInput.clear() }
                             else { notify.serverUrl = serverInput.text; notify.topic = topicInput.text; notify.apiToken = tokenInput.text; root.connected = true; notify.refresh() }
@@ -177,6 +180,16 @@ ApplicationWindow {
                     anchors.margins: 20
                     spacing: 12
                     Label { text: "New notification"; font.pixelSize: 21; font.bold: true; color: GoreeTokens.text }
+                    ComboBox {
+                        id: publishTarget
+                        Layout.fillWidth: true
+                        model: root.subscribedTopics
+                        currentIndex: -1
+                        displayText: root.selectedPublishTopic === "" ? "Choose publish topic" : root.selectedPublishTopic
+                        onActivated: root.selectedPublishTopic = currentText
+                        enabled: root.connected && !notify.publishing
+                        Accessible.name: "Publish topic"
+                    }
                     Label { text: "Title (optional)"; color: GoreeTokens.softText }
                     TextField { id: noticeTitle; enabled: !notify.publishing; Layout.fillWidth: true; maximumLength: 160; placeholderText: "Service update"; Accessible.name: "Notification title" }
                     Label { text: "Message"; color: GoreeTokens.softText }
@@ -201,9 +214,9 @@ ApplicationWindow {
                     Button {
                         Layout.fillWidth: true
                         text: notify.publishing ? "Publishing…" : "Publish notification"
-                        enabled: noticeBody.text.trim().length > 0 && root.connected && !notify.publishing
+                        enabled: noticeBody.text.trim().length > 0 && root.connected && !notify.publishing && root.selectedPublishTopic !== ""
                         onClicked: {
-                            notify.publish(noticeTitle.text, noticeBody.text, noticePriority.currentIndex + 1)
+                            notify.publish(root.selectedPublishTopic, noticeTitle.text, noticeBody.text, noticePriority.currentIndex + 1)
 
                         }
                     }
@@ -232,6 +245,16 @@ ApplicationWindow {
                         placeholderText: "Search inbox"
                         Accessible.name: "Search inbox"
                     }
+                    ComboBox {
+                        id: topicFilter
+                        Layout.fillWidth: true
+                        model: {
+                            var choices = ["All topics"]
+                            for (var i = 0; i < root.subscribedTopics.length; ++i) choices.push(root.subscribedTopics[i])
+                            return choices
+                        }
+                        Accessible.name: "Filter topic"
+                    }
                     RowLayout {
                         Layout.fillWidth: true
                         Label { text: "Minimum priority"; color: GoreeTokens.softText }
@@ -241,7 +264,7 @@ ApplicationWindow {
                             model: ["All", "Low", "Default", "High", "Urgent"]
                             Accessible.name: "Minimum priority"
                         }
-                        Button { text: "Clear"; onClicked: { searchInput.clear(); minimumPriority.currentIndex = 0 } }
+                        Button { text: "Clear"; onClicked: { searchInput.clear(); minimumPriority.currentIndex = 0; topicFilter.currentIndex = 0; publishTarget.currentIndex = -1; selectedPublishTopic = "" } }
                     }
                     Label {
                         visible: root.filteredMessages.length === 0
@@ -272,7 +295,7 @@ ApplicationWindow {
                                 anchors.right: parent.right
                                 anchors.top: parent.top
                                 anchors.margins: 12
-                                Label { text: "Priority " + modelData.priority; color: GoreeTokens.softText }
+                                Label { textFormat: Text.PlainText; text: "#" + modelData.topic + " · Priority " + modelData.priority; color: GoreeTokens.softText }
                                 Label { textFormat: Text.PlainText; visible: !!modelData.title; text: modelData.title || ""; font.bold: true; color: GoreeTokens.text; wrapMode: Text.Wrap; Layout.fillWidth: true }
                                 Label { textFormat: Text.PlainText; text: modelData.body; color: GoreeTokens.text; wrapMode: Text.Wrap; Layout.fillWidth: true }
                             }

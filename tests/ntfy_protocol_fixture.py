@@ -52,13 +52,15 @@ def main():
         docker("exec", "-e", "NTFY_PASSWORD=" + secrets.token_urlsafe(32),
                name, "ntfy", "user", "add", "fixture")
         docker("exec", name, "ntfy", "access", "fixture", "qualification", "rw")
+        docker("exec", name, "ntfy", "access", "fixture", "secondary", "rw")
         match = re.search(r"tk_[A-Za-z0-9]+",
                           docker("exec", name, "ntfy", "token", "add", "--expires=5m", "fixture"))
         if not match:
             raise RuntimeError("fixture token format unexpected")
         token = match.group()
         for path, auth in [("/qualification/json?poll=1", None),
-                           ("/unauthorized/json?poll=1", token)]:
+                           ("/unauthorized/json?poll=1", token),
+                           ("/qualification,unauthorized/json?poll=1", token)]:
             try:
                 with request(path, auth):
                     raise AssertionError("unexpected permission")
@@ -84,6 +86,41 @@ def main():
             records = [json.loads(line) for line in response if line.strip()]
             assert [x["id"] for x in records if x.get("event") == "message"] == [second["id"]]
         print("PASS cursor replay")
+        # ntfy live streams may replay older cached events even with an ID
+        # cursor. Require topic isolation and tolerate only previously seen IDs.
+        def next_new_message(stream, topic, known):
+            for _ in range(12):
+                event = json.loads(stream.readline())
+                if event.get("event") != "message":
+                    continue
+                assert event.get("topic") == topic
+                if event.get("id") not in known:
+                    return event
+            raise AssertionError("No new message within bounded replay")
+
+        # Independent subscriptions: one topic's cursor must not advance another.
+        with request("/qualification/json?since=" + second["id"], token) as primary, \
+                request("/secondary/json?since=10m", token) as secondary:
+            assert json.loads(primary.readline())["event"] == "open"
+            assert json.loads(secondary.readline())["event"] == "open"
+            with request("/", token, {"topic": "secondary", "message": "third"}) as response:
+                third = json.load(response)
+            live = next_new_message(secondary, "secondary", set())
+            assert live["id"] == third["id"] and live["topic"] == "secondary"
+            with request("/", token, {"topic": "qualification", "message": "fourth"}) as response:
+                fourth = json.load(response)
+            live = next_new_message(primary, "qualification", {first["id"], second["id"]})
+            assert live["id"] == fourth["id"] and live["topic"] == "qualification"
+        with request("/", token, {"topic": "secondary", "message": "fifth"}) as response:
+            fifth = json.load(response)
+        for topic, cursor, expected, known in [("qualification", second["id"], fourth["id"], {first["id"], second["id"]}),
+                                               ("secondary", third["id"], fifth["id"], {third["id"]})]:
+            with request("/" + topic + "/json?poll=1&since=" + cursor, token) as response:
+                messages = [json.loads(line) for line in response if line.strip()]
+                events = [x for x in messages if x.get("event") == "message"]
+                assert all(x.get("topic") == topic for x in events)
+                assert [x["id"] for x in events if x["id"] not in known] == [expected]
+        print("PASS independent simultaneous topics and isolated replay cursors")
     except subprocess.CalledProcessError:
         # Never print command arguments or output: synthetic secrets may appear.
         raise RuntimeError("fixture container operation failed") from None

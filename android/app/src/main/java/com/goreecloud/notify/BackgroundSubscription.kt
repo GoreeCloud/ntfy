@@ -139,39 +139,39 @@ class BackgroundSubscription : Service() {
         }
         worker = scope.launch {
             val seen = LinkedHashSet<String>()
-            var cursor = "10m"
-            var retry = 1000L
+            val cursors = mutableMapOf<String, String>()
+            val online = mutableSetOf<String>()
+            val truncated = mutableSetOf<String>()
+            val count = NotifyApi.topics(config.topic).size
             val start = java.time.Instant.now().epochSecond
-            while (isActive && BackgroundSession.config === config) {
-                try {
-                    NotifyApi.stream(config.server, config.token, config.topic, cursor).collect { event ->
-                        if (BackgroundSession.config !== config) return@collect
-                        if (event.open) BackgroundSession.update(if (event.truncated)
-                            "Background live · older history truncated" else "Background live")
-                        event.notice?.let { notice ->
-                            retry = 1000
-                            if (seen.add(notice.id)) {
-                                cursor = notice.id
-                                if (seen.size > 2048) seen.remove(seen.first())
-                                BackgroundSession.update("Background live",
-                                    (listOf(notice) + BackgroundSession.state.value.messages).take(50))
-                                if (config.alerts && java.time.Instant.parse(notice.createdAt).epochSecond > start &&
-                                    manager.areNotificationsEnabled()) {
-                                    manager.notify(1702, Notification.Builder(this@BackgroundSubscription, "notify_topics")
-                                        .setSmallIcon(android.R.drawable.ic_dialog_info)
-                                        .setContentTitle("GoreeCloud Notify")
-                                        .setContentText("A new private notification is available.")
-                                        .setVisibility(Notification.VISIBILITY_PRIVATE)
-                                        .setContentIntent(open).setAutoCancel(true).build())
-                                }
-                            }
+            NotifyApi.subscriptions(config.server, config.token, config.topic, cursors).collect { event ->
+                if (BackgroundSession.config !== config) return@collect
+                if (event.open) {
+                    online.add(event.topic)
+                    if (event.truncated) truncated.add(event.topic)
+                }
+                if (event.disconnected) online.remove(event.topic)
+                val status = "Background: ${online.size}/$count topics live" +
+                    (if (online.size < count) " · connecting/retrying" else "") +
+                    (if (truncated.isNotEmpty()) " · older history truncated" else "")
+                BackgroundSession.update(status)
+                event.notice?.let { notice ->
+                    if (seen.add(notice.topic + ":" + notice.id)) {
+                        cursors[notice.topic] = notice.id
+                        if (seen.size > 2048) seen.remove(seen.first())
+                        BackgroundSession.update(status,
+                            (listOf(notice) + BackgroundSession.state.value.messages).sortedByDescending { it.createdAt }.take(50))
+                        if (config.alerts && java.time.Instant.parse(notice.createdAt).epochSecond > start &&
+                            manager.areNotificationsEnabled()) {
+                            manager.notify(1702, Notification.Builder(this@BackgroundSubscription, "notify_topics")
+                                .setSmallIcon(android.R.drawable.ic_dialog_info)
+                                .setContentTitle("GoreeCloud Notify")
+                                .setContentText("A new private notification is available.")
+                                .setVisibility(Notification.VISIBILITY_PRIVATE)
+                                .setContentIntent(open).setAutoCancel(true).build())
                         }
                     }
-                } catch (e: CancellationException) { throw e }
-                catch (_: Exception) { /* do not log private network details */ }
-                BackgroundSession.update("Background disconnected · reconnecting")
-                delay(retry)
-                retry = (retry * 2).coerceAtMost(30_000L)
+                }
             }
         }
         return START_NOT_STICKY

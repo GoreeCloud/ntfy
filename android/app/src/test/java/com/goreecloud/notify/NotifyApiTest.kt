@@ -77,4 +77,11 @@ class NotifyApiTest {
         rejects { NotifyApi.readFrame(ByteArrayInputStream(ByteArray(65537) { 65 })) }
         assertEquals(65536, NotifyApi.readFrame(ByteArrayInputStream(ByteArray(65536) { 65 } + byteArrayOf(10)))!!.length)
     }
+    @Test
+    fun topicListsAreBoundedAndNeverValidPublishTargets() {
+        assertEquals(listOf("alpha", "beta"), NotifyApi.topics("alpha, beta"))
+        for (invalid in listOf("", "alpha,", "alpha,alpha", "alpha/other", "alpha,*",
+            (1..9).joinToString(",") { "t$it" })) rejects { NotifyApi.topics(invalid) }
+        rejects { NotifyApi.connect("https://notify.example.com", token, "alpha,beta", "/", "POST") }
+    }
 }

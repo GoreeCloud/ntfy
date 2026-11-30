@@ -59,6 +59,8 @@ int main(int argc, char *argv[]) {
     if (smoke) {
         const QVariantList sample{QVariantMap{{"title", "Garden"}, {"body", "Water"}, {"priority", 2}},
             QVariantMap{{"title", "Backup"}, {"body", "GARDEN"}, {"priority", 5}}};
+        if (client.topics("alpha, beta") != QStringList{"alpha", "beta"} ||
+            !client.topics("alpha,alpha").isEmpty() || !client.topics("alpha,*").isEmpty()) return 4;
         if (client.filterMessages(" garden ", 1, sample).size() != 2 ||
             client.filterMessages("garden", 3, sample).size() != 1 ||
             !client.filterMessages("missing", 1, sample).isEmpty()) return 3;
