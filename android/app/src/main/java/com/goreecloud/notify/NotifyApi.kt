@@ -6,6 +6,7 @@ import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.CancellationException
@@ -188,7 +189,7 @@ object NotifyApi {
             }
         }
         awaitClose { worker.cancel(); connection.disconnect() }
-    }
+    }.flowOn(Dispatchers.IO)
 
     suspend fun history(server: String, token: String, topic: String): List<Notice> =
         withContext(Dispatchers.IO) {
