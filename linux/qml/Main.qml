@@ -16,9 +16,10 @@ ApplicationWindow {
     property bool compact: width < 820
     property bool connected: false
     property bool keepInTray: false
+    property string selectedPublishTopic: ""
     property var subscribedTopics: notify.topics(topicInput.text)
     property var filteredMessages: notify.filterMessages(searchInput.text, minimumPriority.currentIndex + 1, notify.messages, topicFilter.currentIndex > 0 ? topicFilter.currentText : "")
-    onConnectedChanged: if (!connected) { searchInput.clear(); minimumPriority.currentIndex = 0; topicFilter.currentIndex = 0; publishTarget.currentIndex = -1 }
+    onConnectedChanged: if (!connected) { searchInput.clear(); minimumPriority.currentIndex = 0; topicFilter.currentIndex = 0; publishTarget.currentIndex = -1; selectedPublishTopic = "" }
 
     onClosing: function(close) {
         if (keepInTray && trayAvailable && connected) {
@@ -184,7 +185,8 @@ ApplicationWindow {
                         Layout.fillWidth: true
                         model: root.subscribedTopics
                         currentIndex: -1
-                        displayText: currentIndex < 0 ? "Choose publish topic" : currentText
+                        displayText: root.selectedPublishTopic === "" ? "Choose publish topic" : root.selectedPublishTopic
+                        onActivated: root.selectedPublishTopic = currentText
                         enabled: root.connected && !notify.publishing
                         Accessible.name: "Publish topic"
                     }
@@ -212,9 +214,9 @@ ApplicationWindow {
                     Button {
                         Layout.fillWidth: true
                         text: notify.publishing ? "Publishing…" : "Publish notification"
-                        enabled: noticeBody.text.trim().length > 0 && root.connected && !notify.publishing && publishTarget.currentIndex >= 0
+                        enabled: noticeBody.text.trim().length > 0 && root.connected && !notify.publishing && root.selectedPublishTopic !== ""
                         onClicked: {
-                            notify.publish(publishTarget.currentText, noticeTitle.text, noticeBody.text, noticePriority.currentIndex + 1)
+                            notify.publish(root.selectedPublishTopic, noticeTitle.text, noticeBody.text, noticePriority.currentIndex + 1)
 
                         }
                     }
@@ -246,7 +248,11 @@ ApplicationWindow {
                     ComboBox {
                         id: topicFilter
                         Layout.fillWidth: true
-                        model: ["All topics"].concat(root.subscribedTopics)
+                        model: {
+                            var choices = ["All topics"]
+                            for (var i = 0; i < root.subscribedTopics.length; ++i) choices.push(root.subscribedTopics[i])
+                            return choices
+                        }
                         Accessible.name: "Filter topic"
                     }
                     RowLayout {
@@ -258,7 +264,7 @@ ApplicationWindow {
                             model: ["All", "Low", "Default", "High", "Urgent"]
                             Accessible.name: "Minimum priority"
                         }
-                        Button { text: "Clear"; onClicked: { searchInput.clear(); minimumPriority.currentIndex = 0; topicFilter.currentIndex = 0; publishTarget.currentIndex = -1 } }
+                        Button { text: "Clear"; onClicked: { searchInput.clear(); minimumPriority.currentIndex = 0; topicFilter.currentIndex = 0; publishTarget.currentIndex = -1; selectedPublishTopic = "" } }
                     }
                     Label {
                         visible: root.filteredMessages.length === 0

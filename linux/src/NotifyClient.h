@@ -56,6 +56,7 @@ signals:
 
 private:
     struct StreamState {
+        QPointer<QNetworkAccessManager> manager;
         QPointer<QNetworkReply> reply;
         QByteArray frame;
         QString cursor;

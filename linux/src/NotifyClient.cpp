@@ -33,6 +33,7 @@ void NotifyClient::stop() {
             state->reply.clear();
             reply->abort();
         }
+        if (state->manager) state->manager->deleteLater();
     }
     m_seen.clear();
     m_seenOrder.clear();
@@ -172,7 +173,10 @@ void NotifyClient::startTopic(const QString &name, const QSharedPointer<StreamSt
     request.setUrl(url);
     request.setTransferTimeout(90000);
     const quint64 epoch = m_configurationEpoch;
-    auto *reply = m_network.get(request);
+    // A dedicated manager per stream avoids exhausting the shared per-host
+    // HTTP/1 connection pool and starving the independent publish request.
+    if (!state->manager) state->manager = new QNetworkAccessManager(this);
+    auto *reply = state->manager->get(request);
     state->reply = reply;
     reply->setReadBufferSize(16384);
     state->frame.clear();
