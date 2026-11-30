@@ -1,7 +1,7 @@
 package com.goreecloud.notify
 
 import java.io.ByteArrayInputStream
-import java.io.IOException
+import javax.net.ssl.SSLException
 import java.security.KeyStore
 import java.security.cert.CertificateFactory
 import android.util.Base64
@@ -40,7 +40,7 @@ internal object TlsQualification {
                     val failure = runCatching {
                         withTimeout(8000) { NotifyApi.stream(server, token, "alpha", "10m").first() }
                     }.exceptionOrNull()
-                    check(failure is IOException) { "TLS did not fail as expected" }
+                    check(failure is SSLException) { "TLS did not fail with a certificate/hostname error" }
                 } else {
                     val cursors = mutableMapOf<String, String>()
                     val seen = mutableSetOf<String>()
