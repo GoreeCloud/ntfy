@@ -53,7 +53,7 @@ jobs:
           arch: linux_gcc_64
           cache: false
       - name: Configure Qt Quick
-        run: cmake -S linux -B build/linux -DCMAKE_BUILD_TYPE=Release
+        run: cmake -S linux -B build/linux -DCMAKE_BUILD_TYPE=Release -DNOTIFY_NATIVE_TESTS=ON
       - name: Compile native Linux client
         run: cmake --build build/linux --parallel 2
       - name: Run offline Qt Quick startup smoke test
@@ -61,6 +61,8 @@ jobs:
           QT_QPA_PLATFORM: offscreen
           QT_QUICK_BACKEND: software
         run: timeout 20s build/linux/goreecloud-notify --smoke-test
+      - name: Test native HTTPS streams against isolated TLS fixture
+        run: python3 tests/native_tls_fixture.py build/linux/notify-native-tls-fixture
       - name: Package Linux installation tree (requires Qt runtime)
         run: |
           cmake --install build/linux --prefix "$PWD/stage"
