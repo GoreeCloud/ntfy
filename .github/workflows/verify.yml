@@ -78,6 +78,8 @@ jobs:
           sha256sum notify-linux-x86_64.tar.gz > SHA256SUMS
       - name: Qualify extracted Linux installation archive
         run: bash tests/linux_install_fixture.sh notify-linux-x86_64.tar.gz
+      - name: Qualify versioned installation and rollback
+        run: bash tests/linux_versioned_install_fixture.sh notify-linux-x86_64.tar.gz "$QT_ROOT_DIR"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: notify-linux-x86_64

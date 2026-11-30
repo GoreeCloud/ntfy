@@ -42,3 +42,17 @@ Use `tools/verify-preview-recovery.sh trusted-preview.apk recovered-key-director
 Linux archive qualification extracts into a temporary directory, validates the desktop entry, licenses, dependency resolution and actual installed executable startup with the matching Qt runtime. The archive does not bundle Qt; install a compatible runtime before using it. It is not a distribution-independent package. No system installation is performed by CI.
 
 See [release acceptance and MIPS dependencies](docs/release-gates.md) for the current evidence boundary and outstanding owner contracts.
+
+### Versioned Linux Preview installation
+
+The source-owned installer requires a dedicated, existing mode-0700 user directory, the trusted archive and its independently verified SHA-256. It does not install system packages or modify the desktop keyring. Example (set the verified paths and checksum first):
+
+```sh
+umask 077
+mkdir -m 700 "$NOTIFY_INSTALL_ROOT"
+python3 tools/linux-preview-install.py --root "$NOTIFY_INSTALL_ROOT" install "$ARCHIVE" "$SHA256"
+python3 tools/linux-preview-install.py --root "$NOTIFY_INSTALL_ROOT" activate "$SHA256" --expect none
+python3 tools/linux-preview-install.py --root "$NOTIFY_INSTALL_ROOT" launch --qt-prefix "$VERIFIED_QT_612_PREFIX"
+```
+
+Install updates beside the old version, activate using the exact previous digest, roll back by activating the retained old digest, and remove only inactive versions. Launch verifies managed file hashes and requires explicitly selected Qt 6.12.0; the installation is not a system package or a sandbox for untrusted executables. Keep the trusted archive checksum separately; the local manifest is not a signature. Do not run as root. The installer does not create a desktop-menu entry or remove user profile data.
