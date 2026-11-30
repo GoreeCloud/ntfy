@@ -48,7 +48,7 @@ ApplicationWindow {
             Rectangle {
                 width: 52; height: 52; radius: 18
                 color: GoreeTokens.brand
-                Label { anchors.centerIn: parent; text: "N"; color: GoreeTokens.onBrand; font.pixelSize: 26; font.bold: true }
+                Label { anchors.centerIn: parent; text: "N"; color: GoreeTokens.brandForeground; font.pixelSize: 26; font.bold: true }
             }
             Column {
                 spacing: 2
