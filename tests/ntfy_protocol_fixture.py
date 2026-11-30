@@ -1,0 +1,98 @@
+"""Isolated ntfy API contract fixture. Requires Docker and the pinned upstream image.
+Never connects to the production server or uses a real account.
+"""
+import json
+import re
+import secrets
+import subprocess
+import time
+import urllib.error
+import urllib.request
+
+IMAGE = "binwiederhier/ntfy@sha256:874299b207a9815e7a0cf551b3a094241db7604fa2d274bbd86f569154b6ea51"
+
+
+def docker(*args):
+    return subprocess.check_output(["docker", *args], stderr=subprocess.PIPE, text=True)
+
+
+def main():
+    name = "gc-notify-qualification-" + secrets.token_hex(8)
+    started = False
+    try:
+        docker("run", "-d", "--rm", "--name", name, "--pull", "never",
+               "--publish", "127.0.0.1::80", "--tmpfs", "/fixture:rw,noexec,nosuid,size=16m",
+               "-e", "NTFY_AUTH_FILE=/fixture/auth.db",
+               "-e", "NTFY_CACHE_FILE=/fixture/cache.db",
+               "-e", "NTFY_AUTH_DEFAULT_ACCESS=deny-all", IMAGE, "serve")
+        started = True
+        port = docker("port", name, "80/tcp").strip().rsplit(":", 1)[1]
+        base = "http://127.0.0.1:" + port
+
+        def request(path, token=None, body=None):
+            headers = {"Accept": "application/x-ndjson"}
+            if token:
+                headers["Authorization"] = "Bearer " + token
+            if body is not None:
+                headers["Content-Type"] = "application/json"
+            payload = None if body is None else json.dumps(body).encode()
+            return urllib.request.urlopen(
+                urllib.request.Request(base + path, headers=headers, data=payload), timeout=8)
+
+        for _ in range(40):
+            try:
+                with request("/v1/health") as response:
+                    assert response.status == 200
+                break
+            except (OSError, AssertionError):
+                time.sleep(0.25)
+        else:
+            raise RuntimeError("fixture health failed")
+
+        docker("exec", "-e", "NTFY_PASSWORD=" + secrets.token_urlsafe(32),
+               name, "ntfy", "user", "add", "fixture")
+        docker("exec", name, "ntfy", "access", "fixture", "qualification", "rw")
+        match = re.search(r"tk_[A-Za-z0-9]+",
+                          docker("exec", name, "ntfy", "token", "add", "--expires=5m", "fixture"))
+        if not match:
+            raise RuntimeError("fixture token format unexpected")
+        token = match.group()
+        for path, auth in [("/qualification/json?poll=1", None),
+                           ("/unauthorized/json?poll=1", token)]:
+            try:
+                with request(path, auth):
+                    raise AssertionError("unexpected permission")
+            except urllib.error.HTTPError as error:
+                assert error.code in (401, 403)
+        print("PASS anonymous and unauthorized topic denied")
+        with request("/", token, {"topic": "qualification", "title": "Synthetic",
+                                  "message": "first", "priority": 4}) as response:
+            first = json.load(response)
+            assert response.status == 200 and first["message"] == "first" and first["priority"] == 4
+        with request("/qualification/json?poll=1&since=10m", token) as response:
+            records = [json.loads(line) for line in response if line.strip()]
+            assert any(item.get("id") == first["id"] for item in records)
+        print("PASS authenticated publish and history")
+        with request("/qualification/json?since=" + first["id"], token) as stream:
+            assert json.loads(stream.readline())["event"] == "open"
+            with request("/", token, {"topic": "qualification", "message": "second"}) as response:
+                second = json.load(response)
+            live = json.loads(stream.readline())
+            assert live["id"] == second["id"] and live["message"] == "second"
+        print("PASS live NDJSON delivery")
+        with request("/qualification/json?poll=1&since=" + first["id"], token) as response:
+            records = [json.loads(line) for line in response if line.strip()]
+            assert [x["id"] for x in records if x.get("event") == "message"] == [second["id"]]
+        print("PASS cursor replay")
+    except subprocess.CalledProcessError:
+        # Never print command arguments or output: synthetic secrets may appear.
+        raise RuntimeError("fixture container operation failed") from None
+    finally:
+        if started:
+            subprocess.run(["docker", "rm", "-f", name], check=True,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            print("PASS fixture removed")
+
+
+if __name__ == "__main__":
+    main()

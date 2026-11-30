@@ -22,6 +22,12 @@ void NotifyClient::stop() {
     m_active = false;
     ++m_configurationEpoch;
     m_retry.stop();
+    if (m_publish) {
+        auto pending = m_publish;
+        m_publish.clear();
+        emit publishingChanged();
+        pending->abort();
+    }
     if (m_stream) {
         auto reply = m_stream;
         m_stream.clear();
@@ -166,9 +172,11 @@ void NotifyClient::refresh() {
                 const auto id = item.value(QStringLiteral("id")).toString();
                 static const QRegularExpression idRe(QStringLiteral("^[A-Za-z0-9_-]{1,64}$"));
                 if (!idRe.match(id).hasMatch()) continue;
-                m_lastSeenId = id;
+                const qint64 time = item.value(QStringLiteral("time")).toInteger(-1);
+                if (time < 0 || time > 253402300799LL) continue;
                 m_retryMs = 1000;
                 if (m_seen.contains(id)) continue;
+                m_lastSeenId = id;
                 m_seen.insert(id);
                 m_seenOrder.enqueue(id);
                 if (m_seenOrder.size() > 2048) m_seen.remove(m_seenOrder.dequeue());
@@ -178,7 +186,7 @@ void NotifyClient::refresh() {
                     {QStringLiteral("priority"), qBound(1, item.value(QStringLiteral("priority")).toInt(3), 5)}});
                 if (m_messages.size() > 50) m_messages.removeLast();
                 emit messagesChanged();
-                if (m_desktopAlertsEnabled && item.value(QStringLiteral("time")).toInteger() > m_sessionStart)
+                if (m_desktopAlertsEnabled && time > m_sessionStart)
                     notifyDesktop();
             }
         }
@@ -197,7 +205,7 @@ void NotifyClient::refresh() {
     });
 }
 void NotifyClient::publish(const QString &title, const QString &body, int priority) {
-    if (!ready()) return;
+    if (!m_active || publishing() || !ready()) return;
     if (body.trimmed().isEmpty() || body.size() > 4096 || title.size() > 160 ||
         priority < 1 || priority > 5) {
         setStatus(QStringLiteral("Message fields are outside allowed limits"));
@@ -213,18 +221,30 @@ void NotifyClient::publish(const QString &title, const QString &body, int priori
     }).toJson(QJsonDocument::Compact);
     const quint64 epoch = m_configurationEpoch;
     auto *reply = m_network.post(request, payload);
+    m_publish = reply;
+    emit publishingChanged();
+    setStatus(QStringLiteral("Publishing…"));
+    reply->setReadBufferSize(16384);
+    auto count = QSharedPointer<qint64>::create(0);
+    connect(reply, &QIODevice::readyRead, this, [reply, count]() {
+        *count += reply->readAll().size();
+        if (*count > 1048576) reply->abort();
+    });
     connect(reply, &QNetworkReply::finished, this, [this, reply, epoch]() {
-        if (epoch != m_configurationEpoch) {
+        if (epoch != m_configurationEpoch || reply != m_publish) {
             reply->deleteLater();
             return;
         }
+        m_publish.clear();
+        emit publishingChanged();
         const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
         const bool ok = reply->error() == QNetworkReply::NoError && status == 200;
         reply->deleteLater();
         if (!ok) {
-            setStatus(QStringLiteral("Publish failed (HTTP %1)").arg(status));
+            setStatus(QStringLiteral("Publish unconfirmed (HTTP %1) · check inbox before retrying").arg(status));
             return;
         }
         setStatus(QStringLiteral("Notification published"));
+        emit publishSucceeded();
     });
 }

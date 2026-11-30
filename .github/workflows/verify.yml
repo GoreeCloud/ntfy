@@ -69,3 +69,14 @@ jobs:
             SHA256SUMS
           if-no-files-found: error
           retention-days: 7
+
+  protocol:
+    name: Isolated ntfy protocol
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Pull pinned ntfy fixture image
+        run: docker pull binwiederhier/ntfy@sha256:874299b207a9815e7a0cf551b3a094241db7604fa2d274bbd86f569154b6ea51
+      - name: Run isolated protocol contract
+        run: python3 tests/ntfy_protocol_fixture.py

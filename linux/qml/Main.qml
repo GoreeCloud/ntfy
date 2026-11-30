@@ -16,6 +16,10 @@ ApplicationWindow {
     property bool compact: width < 820
     property bool connected: false
 
+    Connections {
+        target: notify
+        function onPublishSucceeded() { noticeTitle.clear(); noticeBody.clear() }
+    }
     onVisibleChanged: {
         if (!visible && connected) {
             connected = false
@@ -107,7 +111,7 @@ ApplicationWindow {
                     Layout.fillWidth: true
                     Button {
                         text: root.connected ? "Disconnect" : "Connect"
-                        enabled: root.connected || (serverInput.text.length > 0 && tokenInput.text.length > 0 && topicInput.text.length > 0)
+                        enabled: !notify.publishing && (root.connected || (serverInput.text.length > 0 && tokenInput.text.length > 0 && topicInput.text.length > 0))
                         onClicked: {
                             if (root.connected) { root.connected = false; notify.stop(); notify.apiToken = ""; tokenInput.clear() }
                             else { notify.serverUrl = serverInput.text; notify.topic = topicInput.text; notify.apiToken = tokenInput.text; root.connected = true; notify.refresh() }
@@ -156,10 +160,11 @@ ApplicationWindow {
                     spacing: 12
                     Label { text: "New notification"; font.pixelSize: 21; font.bold: true; color: GoreeTokens.text }
                     Label { text: "Title (optional)"; color: GoreeTokens.softText }
-                    TextField { id: noticeTitle; Layout.fillWidth: true; maximumLength: 160; placeholderText: "Service update"; Accessible.name: "Notification title" }
+                    TextField { id: noticeTitle; enabled: !notify.publishing; Layout.fillWidth: true; maximumLength: 160; placeholderText: "Service update"; Accessible.name: "Notification title" }
                     Label { text: "Message"; color: GoreeTokens.softText }
                     TextArea {
                         id: noticeBody
+                        enabled: !notify.publishing
                         Layout.fillWidth: true
                         Layout.fillHeight: true
                         wrapMode: TextArea.Wrap
@@ -169,6 +174,7 @@ ApplicationWindow {
                     Label { text: "Priority"; color: GoreeTokens.softText }
                     ComboBox {
                         id: noticePriority
+                        enabled: !notify.publishing
                         Layout.fillWidth: true
                         model: ["Minimum", "Low", "Default", "High", "Urgent"]
                         currentIndex: 2
@@ -176,8 +182,8 @@ ApplicationWindow {
                     }
                     Button {
                         Layout.fillWidth: true
-                        text: "Publish notification"
-                        enabled: noticeBody.text.trim().length > 0 && root.connected
+                        text: notify.publishing ? "Publishing…" : "Publish notification"
+                        enabled: noticeBody.text.trim().length > 0 && root.connected && !notify.publishing
                         onClicked: {
                             notify.publish(noticeTitle.text, noticeBody.text, noticePriority.currentIndex + 1)
 
