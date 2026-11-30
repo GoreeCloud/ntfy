@@ -67,4 +67,14 @@ class NotifyApiTest {
         rejects { NotifyApi.readBounded(fake(ByteArray(2 * 1024 * 1024 + 1) { 65 })) }
         assertEquals(2 * 1024 * 1024, NotifyApi.readBounded(fake(ByteArray(2 * 1024 * 1024) { 65 })).length)
     }
+    @Test
+    fun streamFramesAreBoundedAndRequireNewline() {
+        val input = ByteArrayInputStream("one\r\ntwo\n".toByteArray())
+        assertEquals("one", NotifyApi.readFrame(input))
+        assertEquals("two", NotifyApi.readFrame(input))
+        assertEquals(null, NotifyApi.readFrame(input))
+        rejects { NotifyApi.readFrame(ByteArrayInputStream("partial".toByteArray())) }
+        rejects { NotifyApi.readFrame(ByteArrayInputStream(ByteArray(65537) { 65 })) }
+        assertEquals(65536, NotifyApi.readFrame(ByteArrayInputStream(ByteArray(65536) { 65 } + byteArrayOf(10)))!!.length)
+    }
 }
