@@ -118,6 +118,12 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
     // Live subscription while STARTED. Keep only bounded session memory.
     var mutedTopics by remember(topic) { mutableStateOf(BackgroundSession.config?.mutedTopics ?: emptySet<String>()) }
     var alertMinimum by remember { mutableIntStateOf(BackgroundSession.config?.alertMinimum ?: 1) }
+    LaunchedEffect(connected, alertsEnabled, backgroundEnabled) {
+        // Background service owns its own generic alert; do not cancel it from a stale UI.
+        if (!backgroundEnabled && (!connected || !alertsEnabled)) {
+            context.getSystemService(NotificationManager::class.java).cancel(1702)
+        }
+    }
     val foregroundAlerts by rememberUpdatedState(alertsEnabled)
     val foregroundMuted by rememberUpdatedState(mutedTopics)
     val foregroundMinimum by rememberUpdatedState(alertMinimum)
@@ -332,22 +338,25 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
                             NotifyPanel {
             Text("Connection", style = MaterialTheme.typography.titleMedium)
             OutlinedTextField(
-                value = server, onValueChange = { server = it.take(2048) }, enabled = !connected && !profileBusy,
+                value = server, onValueChange = { server = it.take(2049) }, enabled = !connected && !profileBusy,
                 label = { Text("HTTPS server URL") },
+                isError = server.isNotEmpty() && runCatching { NotifyApi.validatedOrigin(server, "validation-only", "general") }.isFailure,
                 placeholder = { Text("https://ntfy.goreecloud.com") },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                 modifier = Modifier.fillMaxWidth(), singleLine = true
             )
             OutlinedTextField(
-                value = token, onValueChange = { token = it.take(256) }, enabled = !connected && !profileBusy,
+                value = token, onValueChange = { token = it.take(257) }, enabled = !connected && !profileBusy,
                 label = { Text("Access token (memory only)") },
+                isError = token.isNotEmpty() && (token.length > 256 || token.any { it.code !in 33..126 }),
                 visualTransformation = PasswordVisualTransformation(),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                 modifier = Modifier.fillMaxWidth(), singleLine = true
             )
             OutlinedTextField(
-                value = topic, onValueChange = { topic = it.take(600) }, enabled = !connected && !profileBusy,
+                value = topic, onValueChange = { topic = it.take(601) }, enabled = !connected && !profileBusy,
                 label = { Text("Topics (comma-separated, up to 8)") },
+                isError = topic.isNotEmpty() && subscribed.isEmpty(),
                 modifier = Modifier.fillMaxWidth(), singleLine = true
             )
             Button(modifier = Modifier.fillMaxWidth(), enabled = !profileBusy && (connected || valid), onClick = {
@@ -355,6 +364,7 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
                     connected = false
                     clearSessionDraft()
                     if (backgroundEnabled) BackgroundSession.stop(context)
+                    context.getSystemService(NotificationManager::class.java).cancel(1702)
                     token = ""; messages = emptyList(); search = ""; mutedTopics = emptySet(); alertMinimum = 1; alertsEnabled = false; minimumPriority = 1; filterTopic = ""; publishTopic = ""; status = "Disconnected"
                 } else if (backgroundEnabled) {
                     connected = BackgroundSession.start(context, BackgroundSession.Config(server, token, topic, alertsEnabled, mutedTopics.toSet(), alertMinimum))
@@ -414,7 +424,10 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
                 Text("Private OS alerts", Modifier.weight(1f))
                 Switch(
                     checked = alertsEnabled,
-                    onCheckedChange = { alertsEnabled = it }, enabled = !connected || !backgroundEnabled
+                    onCheckedChange = {
+                        alertsEnabled = it
+                        if (!it && !backgroundEnabled) context.getSystemService(NotificationManager::class.java).cancel(1702)
+                    }, enabled = !connected || !backgroundEnabled
                 )
             }
             Text(
