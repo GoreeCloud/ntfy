@@ -25,9 +25,11 @@ class ProfileQualification : Instrumentation() {
         }
         options.getString("fixtureMode")?.let { mode ->
             val ok = runCatching {
-                TlsQualification.verify(mode, options.getString("fixturePort")!!.toInt(),
-                    options.getString("fixtureCertificate") ?: "")
-            }.isSuccess
+                val port = options.getString("fixturePort")!!.toInt()
+                val certificate = options.getString("fixtureCertificate") ?: ""
+                if (mode == "background") BackgroundQualification.verify(this, port, certificate)
+                else TlsQualification.verify(mode, port, certificate)
+            }.onFailure { result.putString("failure", it.javaClass.simpleName) }.isSuccess
             result.putString("stream", if (ok) "PASS: Android native TLS $mode" else "FAIL: Android native TLS $mode")
             finish(if (ok) Activity.RESULT_OK else Activity.RESULT_CANCELED, result)
             return
