@@ -50,6 +50,7 @@ public:
 
     Q_INVOKABLE QVariantList filterMessages(const QString &query, int minimumPriority, const QVariantList &source, const QString &topicFilter = QString()) const;
     Q_INVOKABLE QStringList topics(const QString &value) const;
+    Q_INVOKABLE bool validConnection(const QString &server, const QString &token, const QString &topicList) const;
     Q_INVOKABLE void refresh();
     Q_INVOKABLE void stop();
     Q_INVOKABLE void publish(const QString &target, const QString &title, const QString &body, int priority);
@@ -73,6 +74,7 @@ private:
         bool waiting = false;
         bool online = false;
         bool truncated = false;
+        bool blocked = false;
     };
     void startTopic(const QString &topic, const QSharedPointer<StreamState> &state);
     void updateStreamStatus();

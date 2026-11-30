@@ -128,14 +128,20 @@ QStringList NotifyClient::topics(const QString &value) const {
     return names;
 }
 
+bool NotifyClient::validConnection(const QString &server, const QString &token, const QString &topicList) const {
+    const QUrl url(server, QUrl::StrictMode);
+    return server.size() <= 2048 && !server.contains(QRegularExpression(QStringLiteral("[\\s\\x00-\\x1f\\x7f\\\\]"))) &&
+        url.isValid() && url.scheme() == QStringLiteral("https") && !url.host().isEmpty() &&
+        !url.authority().contains('@') && !url.authority().endsWith(':') &&
+        (url.port(-1) == -1 || (url.port(-1) > 0 && url.port(-1) <= 65535)) &&
+        (url.path().isEmpty() || url.path() == QStringLiteral("/")) &&
+        !url.hasQuery() && !url.hasFragment() && !topics(topicList).isEmpty() &&
+        !token.isEmpty() && token.size() <= 256 && !token.contains(QRegularExpression(QStringLiteral("[^!-~]")));
+}
+
 bool NotifyClient::ready() {
-    const QUrl url(m_serverUrl);
-    const bool secure = url.scheme() == QStringLiteral("https");
-    if (!url.isValid() || !secure || url.host().isEmpty() ||
-        !url.userInfo().isEmpty() || (url.path() != QString() && url.path() != QStringLiteral("/")) ||
-        !url.query().isEmpty() || !url.fragment().isEmpty() ||
-        topics(m_topic).isEmpty() || m_apiToken.isEmpty() || m_apiToken.size() > 256 || m_apiToken.contains(QRegularExpression(QStringLiteral("[^!-~]")))) {
-        setStatus(QStringLiteral("Use an HTTPS origin, a valid topic and a valid access token"));
+    if (!validConnection(m_serverUrl, m_apiToken, m_topic)) {
+        setStatus(QStringLiteral("Use an HTTPS origin, valid topics and a valid access token"));
         return false;
     }
     return true;
@@ -157,13 +163,16 @@ QNetworkRequest NotifyClient::makeRequest(const QString &suffix) const {
 
 void NotifyClient::updateStreamStatus() {
     int online = 0;
+    int blocked = 0;
     bool truncated = false;
     for (const auto &state : m_streams) {
         if (state->online) ++online;
+        if (state->blocked) ++blocked;
         truncated = truncated || state->truncated;
     }
     setStatus(QStringLiteral("%1/%2 topics live").arg(online).arg(m_streams.size()) +
-        (online < m_streams.size() ? QStringLiteral(" · connecting/retrying") : QString()) +
+        (blocked ? QStringLiteral(" · %1 rejected; disconnect to change settings").arg(blocked) : QString()) +
+        (online + blocked < m_streams.size() ? QStringLiteral(" · connecting/retrying") : QString()) +
         (truncated ? QStringLiteral(" · older history truncated") : QString()));
 }
 
@@ -177,13 +186,13 @@ void NotifyClient::refresh() {
     }
     for (const auto &name : names) {
         const auto state = m_streams.value(name);
-        if (!state->reply && !state->waiting) startTopic(name, state);
+        if (!state->reply && !state->waiting && !state->blocked) startTopic(name, state);
     }
     updateStreamStatus();
 }
 
 void NotifyClient::startTopic(const QString &name, const QSharedPointer<StreamState> &state) {
-    if (!m_active || state->reply || m_streams.value(name) != state) return;
+    if (!m_active || state->reply || state->blocked || m_streams.value(name) != state) return;
     auto request = makeRequest(QStringLiteral("/") + name + QStringLiteral("/json"));
     QUrl url = request.url();
     url.setQuery(QStringLiteral("since=") + (state->cursor.isEmpty() ? QStringLiteral("10m") : state->cursor));
@@ -220,12 +229,13 @@ void NotifyClient::startTopic(const QString &name, const QSharedPointer<StreamSt
                 const auto item = document.object();
                 const auto event = item.value(QStringLiteral("event")).toString();
                 if (event == QStringLiteral("open")) {
+                    if (item.value(QStringLiteral("topic")).toString() != name) continue;
                     state->online = true;
                     state->truncated = state->truncated || reply->rawHeader("X-Messages-Truncated") == "1";
                     updateStreamStatus();
                     continue;
                 }
-                if (event != QStringLiteral("message") || item.value(QStringLiteral("topic")).toString() != name) continue;
+                if (!state->online || event != QStringLiteral("message") || item.value(QStringLiteral("topic")).toString() != name) continue;
                 const auto id = item.value(QStringLiteral("id")).toString();
                 static const QRegularExpression idRe(QStringLiteral("^[A-Za-z0-9_-]{1,64}$"));
                 if (!idRe.match(id).hasMatch()) continue;
@@ -263,8 +273,11 @@ void NotifyClient::startTopic(const QString &name, const QSharedPointer<StreamSt
             state->reply.clear();
             state->frame.clear();
             state->online = false;
+            const auto code = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+            state->blocked = (code >= 300 && code <= 399) || code == 400 || code == 401 || code == 403 || code == 404;
             if (m_active) {
                 updateStreamStatus();
+                if (state->blocked) { reply->deleteLater(); return; }
                 state->waiting = true;
                 QTimer::singleShot(state->retryMs, this, [this, epoch, name, state]() {
                     if (epoch != m_configurationEpoch || m_streams.value(name) != state) return;

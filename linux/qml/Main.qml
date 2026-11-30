@@ -49,9 +49,10 @@ ApplicationWindow {
         }
     }
     property string selectedPublishTopic: ""
+    property string publishStatus: ""
     property var subscribedTopics: notify.topics(topicInput.text)
     property var filteredMessages: notify.filterMessages(searchInput.text, minimumPriority.currentIndex + 1, notify.messages, topicFilter.currentIndex > 0 ? topicFilter.currentText : "")
-    onConnectedChanged: if (!connected) { notify.desktopAlertsEnabled = false; notify.alertMinimum = 1; for (var i = 0; i < root.subscribedTopics.length; ++i) notify.setMuted(root.subscribedTopics[i], false); searchInput.clear(); minimumPriority.currentIndex = 0; topicFilter.currentIndex = 0; publishTarget.currentIndex = -1; selectedPublishTopic = "" }
+    onConnectedChanged: if (!connected) { notify.desktopAlertsEnabled = false; notify.alertMinimum = 1; for (var i = 0; i < root.subscribedTopics.length; ++i) notify.setMuted(root.subscribedTopics[i], false); searchInput.clear(); minimumPriority.currentIndex = 0; topicFilter.currentIndex = 0; publishTarget.currentIndex = -1; selectedPublishTopic = ""; noticeTitle.clear(); noticeBody.clear(); noticePriority.currentIndex = 2; publishStatus = "" }
 
     onClosing: function(close) {
         if (keepInTray && trayAvailable && connected) {
@@ -156,7 +157,7 @@ ApplicationWindow {
                     Layout.fillWidth: true
                     Button {
                         text: root.connected ? "Disconnect" : "Connect"
-                        enabled: !profiles.busy && !notify.publishing && (root.connected || (serverInput.text.length > 0 && tokenInput.text.length > 0 && root.subscribedTopics.length > 0))
+                        enabled: !profiles.busy && (root.connected || notify.validConnection(serverInput.text, tokenInput.text, topicInput.text))
                         onClicked: {
                             if (root.connected) { root.connected = false; notify.stop(); notify.apiToken = ""; tokenInput.clear() }
                             else { notify.serverUrl = serverInput.text; notify.topic = topicInput.text; notify.apiToken = tokenInput.text; root.connected = true; notify.refresh() }
@@ -261,21 +262,22 @@ ApplicationWindow {
                         Accessible.name: "Publish topic"
                     }
                     Label { text: "Title (optional)"; color: GoreeTokens.softText }
-                    TextField { id: noticeTitle; enabled: !notify.publishing; Layout.fillWidth: true; maximumLength: 160; placeholderText: "Service update"; Accessible.name: "Notification title" }
+                    TextField { id: noticeTitle; enabled: root.connected && !notify.publishing; Layout.fillWidth: true; maximumLength: 160; placeholderText: "Service update"; Accessible.name: "Notification title" }
                     Label { text: "Message"; color: GoreeTokens.softText }
                     TextArea {
                         id: noticeBody
-                        enabled: !notify.publishing
+                        enabled: root.connected && !notify.publishing
                         Layout.fillWidth: true
                         Layout.fillHeight: true
                         wrapMode: TextArea.Wrap
+                        onTextChanged: if (text.length > 4096) text = text.substring(0, 4096)
                         placeholderText: "What should your devices know?"
                         Accessible.name: "Notification message"
                     }
                     Label { text: "Priority"; color: GoreeTokens.softText }
                     ComboBox {
                         id: noticePriority
-                        enabled: !notify.publishing
+                        enabled: root.connected && !notify.publishing
                         Layout.fillWidth: true
                         model: ["Minimum", "Low", "Default", "High", "Urgent"]
                         currentIndex: 2

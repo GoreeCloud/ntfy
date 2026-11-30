@@ -12,10 +12,12 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import java.io.InputStream
 import java.io.BufferedInputStream
-import java.net.URLEncoder
+import java.net.URL
+import java.net.URIEncoder
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URI
 import java.io.ByteArrayOutputStream
 import java.nio.charset.StandardCharsets
 
@@ -57,6 +59,25 @@ object NotifyApi {
         return output.toString(StandardCharsets.UTF_8.name())
     }
 
+    internal fun validatedOrigin(server: String, token: String, topic: String): String {
+        require(server.length in 1..2048 && server.none { it.isWhitespace() || it.isISOControl() || it == '\\' })
+        require(token.length in 1..256 && token.all { it.code in 33..126 }) {
+            "Enter a private 1-256-character token with no whitespace"
+        }
+        require(topicPattern.matches(topic)) { "Invalid single topic" }
+        val base = runCatching { URI(server) }.getOrNull()
+            ?: throw IllegalArgumentException("Invalid HTTPS origin")
+        require(base.scheme == "https" && !base.host.isNullOrBlank() && base.rawUserInfo == null &&
+            (base.rawPath.isEmpty() || base.rawPath == "/") && base.rawQuery == null && base.rawFragment == null &&
+            (base.port == -1 || base.port in 1..65535) && !base.rawAuthority.endsWith(":")) {
+            "Use an HTTPS server origin without a path, query or credentials"
+        }
+        return base.toASCIIString().trimEnd('/')
+    }
+
+    internal fun validConnection(server: String, token: String, topicList: String): Boolean =
+        runCatching { validatedOrigin(server, token, topics(topicList).first()) }.isSuccess
+
     internal fun connect(
         server: String,
         token: String,
@@ -64,15 +85,8 @@ object NotifyApi {
         suffix: String,
         method: String
     ): HttpURLConnection {
-        require(token.length in 1..256 && token.all { it.code in 33..126 }) {
-            "Enter a private 1-256-character token with no whitespace"
-        }
-        require(topicPattern.matches(topic)) { "Invalid single topic" }
-        val base = URL(server.trimEnd('/'))
-        require(base.protocol == "https" && base.host.isNotBlank() && base.userInfo == null &&
-            (base.path.isEmpty() || base.path == "/") && base.query == null && base.ref == null) {
-            "Use an HTTPS server origin without a path, query or credentials"
-        }
+        val base = validatedOrigin(server, token, topic)
+        require(suffix.startsWith("/") && !suffix.startsWith("//") && '\\' !in suffix)
         val url = URL(base.toString().trimEnd('/') + suffix)
         return (url.openConnection() as HttpURLConnection).apply {
             requestMethod = method
@@ -100,7 +114,8 @@ object NotifyApi {
     }
 
     data class StreamEvent(val topic: String, val notice: Notice? = null, val open: Boolean = false,
-                           val truncated: Boolean = false, val disconnected: Boolean = false)
+                           val truncated: Boolean = false, val disconnected: Boolean = false,
+                           val blocked: Boolean = false)
 
     // A single combined ntfy URL does not reliably give a cross-topic ID cursor.
     // One independently retried stream per admitted topic; callers commit the cursor
@@ -116,6 +131,9 @@ object NotifyApi {
                             if (event.notice != null) retry = 1000L
                             send(event)
                         }
+                    } catch (e: SubscriptionBlocked) {
+                        send(StreamEvent(name, disconnected = true, blocked = true))
+                        break
                     } catch (e: CancellationException) { throw e }
                     catch (_: Exception) { /* no private network details in logs */ }
                     send(StreamEvent(name, disconnected = true))
@@ -126,6 +144,8 @@ object NotifyApi {
         }
     }
 
+    private class SubscriptionBlocked : Exception()
+
     // The connection belongs to the collection. Cancellation disconnects it,
     // including when the activity leaves STARTED or the user disconnects.
     fun stream(server: String, token: String, topic: String, since: String) = callbackFlow {
@@ -135,14 +155,24 @@ object NotifyApi {
         connection.readTimeout = 90_000
         val worker = launch(Dispatchers.IO) {
             try {
-                require(connection.responseCode == 200) { "Subscription rejected" }
-                send(StreamEvent(topic, open = true, truncated = connection.getHeaderField("X-Messages-Truncated") == "1"))
+                val code = connection.responseCode
+                if (code in 300..399 || code in listOf(400, 401, 403, 404)) throw SubscriptionBlocked()
+                require(code == 200) { "Subscription rejected" }
+                var opened = false
                 BufferedInputStream(connection.inputStream).use { input ->
                     while (true) {
                         val line = readFrame(input) ?: break
                         if (line.isBlank()) continue
                         val item = JSONObject(line)
-                        if (item.optString("event") != "message" || item.optString("topic") != topic) continue
+                        if (item.optString("event") == "open") {
+                            if (!opened && item.optString("topic") == topic) {
+                                opened = true
+                                send(StreamEvent(topic, open = true,
+                                    truncated = connection.getHeaderField("X-Messages-Truncated") == "1"))
+                            }
+                            continue
+                        }
+                        if (!opened || item.optString("event") != "message" || item.optString("topic") != topic) continue
                         val id = item.optString("id")
                         if (!Regex("^[A-Za-z0-9_-]{1,64}$").matches(id)) continue
                         val time = item.optLong("time", -1)

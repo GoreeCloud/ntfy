@@ -30,6 +30,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.collect
 
 class MainActivity : ComponentActivity() {
@@ -83,6 +84,16 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
     var minimumPriority by remember { mutableIntStateOf(1) }
     val filtered = remember(messages, search, minimumPriority, filterTopic) { InboxFilter.apply(messages, search, minimumPriority).filter { filterTopic.isEmpty() || it.topic == filterTopic } }
     var sending by remember { mutableStateOf(false) }
+    var publishJob by remember { mutableStateOf<Job?>(null) }
+    var sessionEpoch by remember { mutableLongStateOf(0L) }
+    var publishStatus by remember { mutableStateOf("") }
+    fun clearSessionDraft() {
+        sessionEpoch++
+        publishJob?.cancel()
+        publishJob = null
+        sending = false
+        title = ""; body = ""; priority = 3; publishStatus = ""
+    }
     var connected by remember { mutableStateOf(BackgroundSession.config != null) }
     var backgroundEnabled by remember { mutableStateOf(BackgroundSession.config != null) }
     // App-session-only GoreeShield consent, independent of OS permission.
@@ -94,8 +105,7 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
     ) { granted ->
         status = if (granted) "Notification permission enabled" else "In-app notifications only"
     }
-    val valid = server.startsWith("https://") &&
-        token.isNotBlank() && subscribed.isNotEmpty()
+    val valid = remember(server, token, topic) { NotifyApi.validConnection(server, token, topic) }
     val ready = connected && valid
 
     // Live subscription while STARTED. Keep only bounded session memory.
@@ -108,6 +118,7 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
         if (backgroundEnabled && connected) {
             if (!background.active) {
                 connected = false
+                clearSessionDraft()
                 token = ""
                 mutedTopics = emptySet(); alertMinimum = 1; alertsEnabled = false
                 search = ""; minimumPriority = 1; filterTopic = ""; publishTopic = ""
@@ -130,14 +141,17 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             val online = mutableSetOf<String>()
             val truncated = mutableSetOf<String>()
+            val blocked = mutableSetOf<String>()
             NotifyApi.subscriptions(server, token, topic, cursors).collect { event ->
                 if (event.open) {
                     online.add(event.topic)
                     if (event.truncated) truncated.add(event.topic)
                 }
                 if (event.disconnected) online.remove(event.topic)
+                if (event.blocked) blocked.add(event.topic)
                 status = "${online.size}/${subscribed.size} topics live" +
-                    (if (online.size < subscribed.size) " · connecting/retrying" else "") +
+                    (if (blocked.isNotEmpty()) " · ${blocked.size} rejected; disconnect to change settings" else "") +
+                    (if (online.size + blocked.size < subscribed.size) " · connecting/retrying" else "") +
                     (if (truncated.isNotEmpty()) " · older history truncated" else "")
                 event.notice?.let { notice ->
                     if (seen.add(notice.topic + ":" + notice.id)) {
@@ -176,13 +190,13 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
         ) {
             Text("Connection", style = MaterialTheme.typography.titleLarge)
             OutlinedTextField(
-                value = server, onValueChange = { server = it }, enabled = !connected && !profileBusy,
+                value = server, onValueChange = { server = it.take(2048) }, enabled = !connected && !profileBusy,
                 label = { Text("HTTPS server URL") },
                 placeholder = { Text("https://notify.example.com") },
                 modifier = Modifier.fillMaxWidth(), singleLine = true
             )
             OutlinedTextField(
-                value = token, onValueChange = { token = it }, enabled = !connected && !profileBusy,
+                value = token, onValueChange = { token = it.take(256) }, enabled = !connected && !profileBusy,
                 label = { Text("API token (memory only)") },
                 visualTransformation = PasswordVisualTransformation(),
                 modifier = Modifier.fillMaxWidth(), singleLine = true
@@ -192,9 +206,10 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
                 label = { Text("Topics (comma-separated, up to 8)") },
                 modifier = Modifier.fillMaxWidth(), singleLine = true
             )
-            Button(enabled = !profileBusy && !sending && (connected || valid), onClick = {
+            Button(enabled = !profileBusy && (connected || valid), onClick = {
                 if (connected) {
                     connected = false
+                    clearSessionDraft()
                     if (backgroundEnabled) BackgroundSession.stop(context)
                     token = ""; messages = emptyList(); search = ""; mutedTopics = emptySet(); alertMinimum = 1; alertsEnabled = false; minimumPriority = 1; filterTopic = ""; publishTopic = ""; status = "Disconnected"
                 } else if (backgroundEnabled) {
@@ -288,36 +303,45 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
             Text("Publish", style = MaterialTheme.typography.titleLarge)
             TopicSelector("Publish to", subscribed, publishTopic, !sending && ready, false) { publishTopic = it }
             OutlinedTextField(
-                value = title, onValueChange = { title = it.take(160) }, enabled = !sending,
+                value = title, onValueChange = { title = it.take(160) }, enabled = ready && !sending,
                 label = { Text("Title (optional)") }, modifier = Modifier.fillMaxWidth()
             )
             OutlinedTextField(
-                value = body, onValueChange = { body = it.take(4096) }, enabled = !sending,
+                value = body, onValueChange = { body = it.take(4096) }, enabled = ready && !sending,
                 label = { Text("Message") }, minLines = 3, modifier = Modifier.fillMaxWidth()
             )
             Text("Priority: $priority", style = MaterialTheme.typography.bodyMedium)
             Slider(value = priority.toFloat(), onValueChange = { priority = it.toInt() },
-                valueRange = 1f..5f, steps = 3, enabled = !sending)
+                valueRange = 1f..5f, steps = 3, enabled = ready && !sending)
             Button(
                 enabled = ready && publishTopic in subscribed && body.isNotBlank() && !sending,
                 modifier = Modifier.fillMaxWidth(),
                 onClick = {
                     sending = true
-                    scope.launch {
+                    publishStatus = "Publishing…"
+                    val epoch = sessionEpoch
+                    val target = publishTopic
+                    val origin = server
+                    val credential = token
+                    val draftTitle = title
+                    val draftBody = body
+                    val draftPriority = priority
+                    publishJob = scope.launch {
                         try {
-                            NotifyApi.publish(server, token, publishTopic, title, body, priority)
-                            body = ""; title = ""; status = "Notification published"
+                            NotifyApi.publish(origin, credential, target, draftTitle, draftBody, draftPriority)
+                            if (sessionEpoch == epoch) { body = ""; title = ""; publishStatus = "Notification published" }
                         } catch (e: kotlinx.coroutines.CancellationException) {
                             throw e
                         } catch (_: Exception) {
-                            status = "Publish unconfirmed · check inbox before retrying"
+                            if (sessionEpoch == epoch) publishStatus = "Publish unconfirmed · check inbox before retrying"
                         } finally {
-                            sending = false
+                            if (sessionEpoch == epoch) { sending = false; publishJob = null }
                         }
                     }
                 }
             ) { Text(if (sending) "Publishing…" else "Publish notification") }
 
+            if (publishStatus.isNotEmpty()) Text(publishStatus, style = MaterialTheme.typography.bodySmall)
             HorizontalDivider()
             Text("Inbox · ${filtered.size} of ${messages.size} recent", style = MaterialTheme.typography.titleLarge)
             OutlinedTextField(value = search, onValueChange = { search = it.take(160) },

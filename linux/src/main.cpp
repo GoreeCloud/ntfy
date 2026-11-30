@@ -62,6 +62,11 @@ int main(int argc, char *argv[]) {
     if (smoke) {
         const QVariantList sample{QVariantMap{{"title", "Garden"}, {"body", "Water"}, {"priority", 2}},
             QVariantMap{{"title", "Backup"}, {"body", "GARDEN"}, {"priority", 5}}};
+        if (!client.validConnection("https://example.com:443/", "synthetic", "alpha,beta") ||
+            client.validConnection("https://example.com/?", "synthetic", "alpha") ||
+            client.validConnection("https://@example.com", "synthetic", "alpha") ||
+            client.validConnection("https://example.com:0", "synthetic", "alpha") ||
+            client.validConnection("https://example.com", "bad token", "alpha")) return 8;
         client.setTopic("alpha,beta");
         if (client.allowsAlert("alpha", 4, 100, 99)) return 5;
         client.setDesktopAlertsEnabled(true);

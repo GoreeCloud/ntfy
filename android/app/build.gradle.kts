@@ -12,6 +12,7 @@ android {
         applicationId = "com.goreecloud.notify"
         minSdk = 26
         targetSdk = 36
+        testInstrumentationRunner = "com.goreecloud.notify.ProfileQualification"
         versionCode = 1
         versionName = "0.1.0"
         manifestPlaceholders["notifyLabel"] = "GoreeCloud Notify"

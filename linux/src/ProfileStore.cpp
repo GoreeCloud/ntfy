@@ -18,7 +18,7 @@ bool valid(const QVariantMap &fields) {
     const auto topics = fields.value("topics").toString();
     const QUrl url(server, QUrl::StrictMode);
     if (server.size() > 2048 || !url.isValid() || url.scheme() != "https" || url.host().isEmpty() ||
-        !url.userInfo().isEmpty() || (!url.path().isEmpty() && url.path() != "/") ||
+        url.authority().contains('@') || url.authority().endsWith(':') || url.port(-1) == 0 || server.contains(QRegularExpression(QStringLiteral("[\\s\\x00-\\x1f\\x7f\\\\]"))) || (!url.path().isEmpty() && url.path() != "/") ||
         url.hasQuery() || url.hasFragment() || token.isEmpty() || token.size() > 256 ||
         token.contains(QRegularExpression("[^!-~]")) || topics.size() > 600) return false;
     const auto names = topics.split(',');
