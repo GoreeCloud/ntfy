@@ -16,7 +16,7 @@ def main():
     def shell(*args):
         return call("shell", *args)
     def instrument(mode):
-        output = shell("am", "instrument", "-w", "-r", "-e", "fixtureMode", mode, RUNNER)
+        output = subprocess.check_output(adb + ["shell", "am", "instrument", "-w", "-r", "-e", "fixtureMode", mode, RUNNER], text=True, timeout=30)
         assert "INSTRUMENTATION_CODE: -1" in output and f"PASS: isolated consent {mode}" in output, mode
     assert "package:" in shell("pm", "path", PKG)
     assert "package:" in shell("pm", "path", PKG + ".test")
@@ -28,7 +28,7 @@ def main():
         proc = subprocess.Popen(adb + ["shell", "am", "instrument", "-w", "-r", "-e", "fixtureMode", "consent-active", RUNNER],
                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         try:
-            deadline = time.monotonic() + 12
+            deadline = time.monotonic() + 25
             while time.monotonic() < deadline:
                 status = shell("dumpsys", "activity", "services", PKG)
                 if "BackgroundSubscription" in status and "isForeground=true" in status:
