@@ -22,6 +22,7 @@ class NotifyClient final : public QObject {
     Q_PROPERTY(QString apiToken READ apiToken WRITE setApiToken NOTIFY settingsChanged)
     Q_PROPERTY(QString topic READ topic WRITE setTopic NOTIFY settingsChanged)
     Q_PROPERTY(QVariantList messages READ messages NOTIFY messagesChanged)
+    Q_PROPERTY(QStringList liveTopics READ liveTopics NOTIFY liveTopicsChanged)
     Q_PROPERTY(QString status READ status NOTIFY statusChanged)
     Q_PROPERTY(bool publishing READ publishing NOTIFY publishingChanged)
     Q_PROPERTY(QStringList mutedTopics READ mutedTopics NOTIFY alertPolicyChanged)
@@ -35,6 +36,7 @@ public:
     QString apiToken() const { return m_apiToken; }
     QString topic() const { return m_topic; }
     QVariantList messages() const { return m_messages; }
+    QStringList liveTopics() const;
     QString status() const { return m_status; }
     bool publishing() const { return !m_publish.isNull(); }
     bool desktopAlertsEnabled() const { return m_desktopAlertsEnabled; }
@@ -59,6 +61,7 @@ public:
     Q_INVOKABLE void publish(const QString &target, const QString &title, const QString &body, int priority);
 
 signals:
+    void liveTopicsChanged();
     void publishingChanged();
     void publishSucceeded();
     void settingsChanged();
@@ -78,6 +81,7 @@ private:
         bool online = false;
         bool truncated = false;
         bool blocked = false;
+        int rejectionCode = 0;
     };
     void startTopic(const QString &topic, const QSharedPointer<StreamState> &state);
     void updateStreamStatus();

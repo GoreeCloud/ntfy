@@ -126,7 +126,14 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
     val scope = rememberCoroutineScope()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val valid = remember(server, token, topic) { NotifyApi.validConnection(server, token, topic) }
-    val ready = connected && valid
+    val requested = connected && valid
+    var foregroundLive by remember { mutableStateOf(emptySet<String>()) }
+    var foregroundRejected by remember { mutableStateOf(emptyMap<String, Int>()) }
+    val liveTopics = if (!requested) emptySet() else if (backgroundEnabled) background.liveTopics else foregroundLive
+    val rejected = if (!requested) emptyMap() else if (backgroundEnabled) background.rejected else foregroundRejected
+    val ready = requested && liveTopics.isNotEmpty()
+    val failed = requested && subscribed.isNotEmpty() && rejected.size == subscribed.size
+
 
     // Live subscription while STARTED. Keep only bounded session memory.
     var mutedTopics by remember(topic) { mutableStateOf(BackgroundSession.config?.mutedTopics ?: emptySet<String>()) }
@@ -150,10 +157,11 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
             }
         }
     }
-    LaunchedEffect(server, token, topic, ready, lifecycle, backgroundEnabled) {
+    LaunchedEffect(server, token, topic, requested, lifecycle, backgroundEnabled) {
         if (backgroundEnabled) return@LaunchedEffect
         messages = emptyList()
-        if (!ready) return@LaunchedEffect
+        foregroundLive = emptySet(); foregroundRejected = emptyMap()
+        if (!requested) return@LaunchedEffect
         val seen = LinkedHashSet<String>()
         val cursors = mutableMapOf<String, String>()
         val sessionStart = java.time.Instant.now().epochSecond
@@ -161,18 +169,19 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             val online = mutableSetOf<String>()
             val truncated = mutableSetOf<String>()
-            val blocked = mutableSetOf<String>()
+            val blocked = mutableMapOf<String, Int>()
+            foregroundLive = emptySet(); foregroundRejected = emptyMap()
+            try {
             NotifyApi.subscriptions(server, token, topic, cursors).collect { event ->
                 if (event.open) {
                     online.add(event.topic)
                     if (event.truncated) truncated.add(event.topic)
                 }
                 if (event.disconnected) online.remove(event.topic)
-                if (event.blocked) blocked.add(event.topic)
-                status = "${online.size}/${subscribed.size} topics live" +
-                    (if (blocked.isNotEmpty()) " · ${blocked.size} rejected; check credentials and topic access" else "") +
-                    (if (online.size + blocked.size < subscribed.size) " · connecting/retrying" else "") +
-                    (if (truncated.isNotEmpty()) " · older history truncated" else "")
+                if (event.blocked) blocked[event.topic] = event.rejectionCode ?: 400
+                foregroundLive = online.toSet()
+                foregroundRejected = blocked.toMap()
+                status = SubscriptionState.status(subscribed.size, online, blocked, truncated.isNotEmpty())
                 event.notice?.let { notice ->
                     if (seen.add(notice.topic + ":" + notice.id)) {
                         cursors[notice.topic] = notice.id
@@ -185,6 +194,7 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
                     }
                 }
             }
+            } finally { foregroundLive = emptySet() }
         }
     }
 
@@ -246,7 +256,11 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
 
                                 }
                             }
-            if (!ready) {
+            if (failed) {
+                NotifyEmptyState("Sign-in failed", "No topic was accepted. Check the account and topic permission in Settings.", R.drawable.gc_bell) { Button(onClick = { page = "settings" }) { Text("Review connection") } }
+            } else if (requested && !ready && messages.isEmpty()) {
+                NotifyEmptyState("Waiting for connection", "No subscription has been confirmed yet.", R.drawable.gc_bell) { OutlinedButton(onClick = { page = "settings" }) { Text("Connection settings") } }
+            } else if (!requested) {
                 NotifyEmptyState("Your inbox is ready", "Connect to your private notification server to start receiving messages.", R.drawable.gc_bell) { Button(onClick = { page = "settings" }) { Text("Set up connection") } }
             } else if (messages.isEmpty()) {
                 NotifyEmptyState("No notifications yet", "Messages will appear here after they are received. Check the connection status above.", R.drawable.gc_bell) {}
@@ -271,13 +285,21 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
                             Text("Topics", style = MaterialTheme.typography.headlineLarge)
                             Text("Manage your subscription topics.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                             NotifyPanel {
-                                Text(if (connected) "Session topics" else "Configured topics", style = MaterialTheme.typography.titleMedium)
+                                Text(if (requested) "Session topics" else "Configured topics", style = MaterialTheme.typography.titleMedium)
                                 if (subscribed.isEmpty()) Text("Enter valid topic names in Settings.")
                                 subscribed.forEach { name ->
                                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                         Icon(painterResource(R.drawable.gc_bell), null, tint = MaterialTheme.colorScheme.primary)
                                         Spacer(Modifier.width(12.dp))
-                                        Text("#$name", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+                                        Column(Modifier.weight(1f)) {
+                                            Text("#$name", style = MaterialTheme.typography.bodyLarge)
+                                            Text(when {
+                                                name in rejected -> SubscriptionState.reason(rejected.getValue(name))
+                                                name in liveTopics -> "Live"
+                                                requested -> "Connecting / retrying"
+                                                else -> "Not connected"
+                                            }, style = MaterialTheme.typography.bodySmall)
+                                        }
                                     }
                                 }
                                 OutlinedButton(onClick = { page = "settings" }, modifier = Modifier.fillMaxWidth()) {
@@ -289,12 +311,12 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
                         "compose" -> {
                             Text("Compose", style = MaterialTheme.typography.headlineLarge)
                             if (!ready) {
-                                NotifyEmptyState("Connect to publish", "Choose your server and topics before sending a notification.", R.drawable.gc_plus) {
+                                NotifyEmptyState(if (failed) "Sign-in failed" else "Connect to publish", "A live subscription is required before publishing.", R.drawable.gc_plus) {
                                     Button(onClick = { page = "settings" }) { Text("Set up connection") }
                                 }
                             } else {
                                 NotifyPanel {
-            TopicSelector("Publish to", subscribed, publishTopic, !sending && ready, false) { publishTopic = it }
+            TopicSelector("Publish to", subscribed.filter { it in liveTopics }, publishTopic, !sending && ready, false) { publishTopic = it }
             OutlinedTextField(
                 value = title, onValueChange = { title = it.take(160) }, enabled = ready && !sending,
                 label = { Text("Title (optional)") }, modifier = Modifier.fillMaxWidth()
@@ -307,7 +329,7 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
             Slider(value = priority.toFloat(), onValueChange = { priority = it.toInt() },
                 valueRange = 1f..5f, steps = 3, enabled = ready && !sending)
             Button(
-                enabled = ready && publishTopic in subscribed && body.isNotBlank() && !sending,
+                enabled = ready && publishTopic in liveTopics && body.isNotBlank() && !sending,
                 modifier = Modifier.fillMaxWidth(),
                 onClick = {
                     sending = true
@@ -382,14 +404,15 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
             Button(modifier = Modifier.fillMaxWidth(), enabled = !profileBusy && (connected || valid), onClick = {
                 if (connected) {
                     connected = false
+                    foregroundLive = emptySet(); foregroundRejected = emptyMap()
                     clearSessionDraft()
                     if (backgroundEnabled) BackgroundSession.stop(context)
-                    clearCredentials(); messages = emptyList(); search = ""; mutedTopics = emptySet(); alertMinimum = 1; alertsEnabled = false; minimumPriority = 1; filterTopic = ""; publishTopic = ""; status = "Disconnected"
+                    clearCredentials(); messages = emptyList(); search = ""; mutedTopics = emptySet(); alertMinimum = 1; alertsEnabled = false; minimumPriority = 1; filterTopic = ""; publishTopic = ""; status = if (failed) "Check credentials and topic access, then sign in again" else "Disconnected"
                 } else if (backgroundEnabled) {
                     connected = BackgroundSession.start(context, BackgroundSession.Config(server, token, topic, alertsEnabled, mutedTopics.toSet(), alertMinimum))
                     status = if (connected) "Starting background subscription" else "Background start blocked · check notification permission and channel"
                 } else { connected = true; status = "Connecting…" }
-            }) { Text(if (connected) "Sign out" else "Sign in") }
+            }) { Text(if (failed) "Edit sign-in details" else if (connected) "Sign out" else "Sign in") }
 
                             }
                             NotifyPanel {

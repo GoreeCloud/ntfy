@@ -60,6 +60,7 @@ int main(int argc, char **argv) {
             ids.insert(id);
         }
         if (!submitted && ids == QSet<QString>{"a1", "a2", "b1", "b2"}) {
+            if (!client.liveTopics().contains("beta") || client.liveTopics().contains("denied") || client.liveTopics().contains("redirect")) { app.exit(8); return; }
             submitted = true;
             client.publish("beta", "Synthetic", "Native TLS publish", 4);
         }

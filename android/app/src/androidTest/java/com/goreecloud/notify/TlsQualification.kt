@@ -53,7 +53,10 @@ internal object TlsQualification {
                         NotifyApi.subscriptions(server, token, "alpha,beta,gamma,delta,epsilon,zeta,redirect,denied", cursors)
                             .first { event ->
                                 if (event.open) online.add(event.topic)
-                                if (event.blocked) blocked.add(event.topic)
+                                if (event.blocked) {
+                                    check(event.rejectionCode == (if (event.topic == "redirect") 302 else 403))
+                                    blocked.add(event.topic)
+                                }
                                 event.notice?.let { notice ->
                                     check(notice.topic == "alpha" || notice.topic == "beta")
                                     check(notice.id in expected)
