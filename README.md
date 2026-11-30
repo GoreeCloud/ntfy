@@ -23,3 +23,8 @@ Apache-2.0 GoreeCloud client code adapted from preserved local November 25 sourc
 ## Verification and artifacts
 
 GitHub Actions verifies Android unit tests and native builds, a Linux offline Qt Quick startup smoke test and installation tree, and an isolated pinned ntfy protocol fixture. Debug APKs use development signing; different CI signing keys may require uninstalling an earlier debug build (which can remove its data). These packages are not production releases. Linux archive requires Qt 6.12-compatible runtime libraries and manual installation. A failed or timed-out publish is not automatically retried.
+
+
+### Inbox and Android preview builds
+
+Both clients offer in-memory case-insensitive title/body search and minimum-priority filtering. Filters do not change server subscriptions or stored messages. Android debug builds now use the separate application ID `com.goreecloud.notify.preview` and a Preview label, leaving existing installations untouched. A locally built preview uses the local developer debug keystore; CI artifacts may use different keys. Do not uninstall an existing app to resolve a signing mismatch. Production release signing remains unconfigured.

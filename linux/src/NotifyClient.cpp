@@ -248,3 +248,17 @@ void NotifyClient::publish(const QString &title, const QString &body, int priori
         emit publishSucceeded();
     });
 }
+
+
+QVariantList NotifyClient::filterMessages(const QString &query, int minimumPriority, const QVariantList &source) const {
+    QVariantList result;
+    const auto term = query.trimmed();
+    if (minimumPriority < 1 || minimumPriority > 5) return result;
+    for (const auto &entry : source) {
+        const auto message = entry.toMap();
+        if (message.value(QStringLiteral("priority")).toInt() >= minimumPriority &&
+            (term.isEmpty() || message.value(QStringLiteral("title")).toString().contains(term, Qt::CaseInsensitive) ||
+             message.value(QStringLiteral("body")).toString().contains(term, Qt::CaseInsensitive))) result.append(entry);
+    }
+    return result;
+}

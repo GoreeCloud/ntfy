@@ -38,6 +38,7 @@ public:
     void setApiToken(const QString &value);
     void setTopic(const QString &value);
 
+    Q_INVOKABLE QVariantList filterMessages(const QString &query, int minimumPriority, const QVariantList &source) const;
     Q_INVOKABLE void refresh();
     Q_INVOKABLE void stop();
     Q_INVOKABLE void publish(const QString &title, const QString &body, int priority);
