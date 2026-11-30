@@ -38,3 +38,15 @@ install(TARGETS goreecloud-notify
 # An installable desktop entry without bundling Qt or unverified brand assets.
 install(FILES packaging/org.goreecloud.Notify.desktop
     DESTINATION share/applications)
+
+# Qualification-only executable; never installed or distributed.
+option(NOTIFY_NATIVE_TESTS "Build isolated native protocol qualification harness" OFF)
+if(NOTIFY_NATIVE_TESTS)
+    qt_add_executable(notify-native-tls-fixture
+        tests/NativeTlsFixture.cpp
+        src/NotifyClient.h
+        src/NotifyClient.cpp
+    )
+    target_include_directories(notify-native-tls-fixture PRIVATE src)
+    target_link_libraries(notify-native-tls-fixture PRIVATE Qt6::Network Qt6::DBus)
+endif()

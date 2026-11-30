@@ -1,0 +1,173 @@
+"""Synthetic loopback HTTPS qualification of the real Linux NotifyClient.
+No production servers, credentials, or OS trust-store modifications.
+"""
+import collections
+import http.server
+import json
+import pathlib
+import ssl
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import urllib.parse
+
+TOKEN = "Bearer synthetic-fixture-token"
+
+
+def main():
+    executable = pathlib.Path(sys.argv[1]).resolve(strict=True)
+    with tempfile.TemporaryDirectory(prefix="notify-native-tls-") as directory:
+        root = pathlib.Path(directory)
+        cert, key = root / "fixture.pem", root / "fixture.key"
+        subprocess.run([
+            "openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
+            "-days", "1", "-subj", "/CN=Notify isolated fixture",
+            "-addext", "subjectAltName=IP:127.0.0.1",
+            "-addext", "basicConstraints=critical,CA:TRUE",
+            "-keyout", str(key), "-out", str(cert),
+        ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        state = collections.Counter()
+        failures = []
+        lock = threading.Lock()
+        finish = threading.Event()
+        stamp = int(time.time())
+
+        def frame(topic, mid, event="message", body=""):
+            return json.dumps({"event": event, "topic": topic, "id": mid,
+                               "time": stamp, "title": "Synthetic",
+                               "message": body, "priority": 3}).encode() + b"\n"
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def log_message(self, *_):
+                pass
+
+            def check_token(self):
+                if self.headers.get("Authorization") == TOKEN:
+                    return True
+                with lock:
+                    failures.append("missing or incorrect synthetic auth")
+                self.send_error(401)
+                return False
+
+            def do_GET(self):
+                path = urllib.parse.urlsplit(self.path)
+                with lock:
+                    state["requests"] += 1
+                    state[path.path] += 1
+                if path.path == "/sink":
+                    with lock:
+                        failures.append("redirect was followed")
+                    self.send_error(403)
+                    return
+                if not self.check_token():
+                    return
+                if path.path == "/redirect/json":
+                    self.send_response(302)
+                    self.send_header("Location", "/sink")
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                if path.path == "/denied/json":
+                    self.send_error(403)
+                    return
+                names = {"/alpha/json": "alpha", "/beta/json": "beta",
+                         "/gamma/json": "gamma", "/delta/json": "delta",
+                         "/epsilon/json": "epsilon", "/zeta/json": "zeta"}
+                topic = names.get(path.path)
+                if not topic:
+                    self.send_error(404)
+                    return
+                cursor = urllib.parse.parse_qs(path.query).get("since", [""])[0]
+                initial = cursor == "10m"
+                prefix = topic[0]
+                if not initial and (topic not in ("alpha", "beta") or cursor != prefix + "1"):
+                    with lock:
+                        failures.append("unexpected replay cursor")
+                    self.send_error(400)
+                    return
+                with lock:
+                    state[topic + ("_initial" if initial else "_resume")] += 1
+                payload = frame(topic, "open", "open")
+                if topic in ("alpha", "beta"):
+                    payload += frame("not-subscribed", "bad", body="must not appear")
+                    payload += frame(topic, prefix + "1", body="first")
+                    if not initial:
+                        payload += frame(topic, prefix + "2", body="second")
+                # Initial alpha/beta responses close to force independent reconnect.
+                # Others stay open; this exercises the per-host connection pool.
+                long_lived = topic not in ("alpha", "beta") or not initial
+                self.send_response(200)
+                self.send_header("Content-Type", "application/x-ndjson")
+                self.send_header("Connection", "close")
+                if not long_lived:
+                    self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.close_connection = True
+                try:
+                    self.wfile.write(payload)
+                    self.wfile.flush()
+                    if long_lived:
+                        finish.wait(20)
+                except (BrokenPipeError, ConnectionResetError, ssl.SSLError):
+                    pass
+
+            def do_POST(self):
+                with lock:
+                    state["requests"] += 1
+                    state["publish"] += 1
+                if not self.check_token():
+                    return
+                size = int(self.headers.get("Content-Length", "0"))
+                if self.path != "/" or not 0 < size <= 8192:
+                    self.send_error(400)
+                    return
+                value = json.loads(self.rfile.read(size))
+                if value != {"topic": "beta", "title": "Synthetic",
+                             "message": "Native TLS publish", "priority": 4}:
+                    with lock:
+                        failures.append("incorrect publish payload")
+                    self.send_error(400)
+                    return
+                self.send_response(200)
+                self.send_header("Content-Length", "2")
+                self.end_headers()
+                self.wfile.write(b"{}")
+                self.wfile.flush()
+
+        class Server(http.server.ThreadingHTTPServer):
+            daemon_threads = True
+
+        with Server(("127.0.0.1", 0), Handler) as server:
+            context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            context.load_cert_chain(cert, key)
+            server.socket = context.wrap_socket(server.socket, server_side=True)
+            worker = threading.Thread(target=server.serve_forever, daemon=True)
+            worker.start()
+            try:
+                for mode in ("untrusted", "wrong-host"):
+                    subprocess.run([str(executable), mode, str(server.server_port), str(cert)],
+                                   check=True, timeout=8)
+                    with lock:
+                        assert state["requests"] == 0, "HTTP request reached server after TLS rejection"
+                subprocess.run([str(executable), "trusted", str(server.server_port), str(cert)],
+                               check=True, timeout=22)
+                with lock:
+                    assert not failures, failures
+                    assert state["alpha_initial"] >= 1 and state["alpha_resume"] >= 1
+                    assert state["beta_initial"] >= 1 and state["beta_resume"] >= 1
+                    assert all(state[x + "_initial"] >= 1 for x in ("gamma", "delta", "epsilon", "zeta"))
+                    assert state["/redirect/json"] >= 1 and state["/denied/json"] >= 1
+                    assert state["publish"] == 1 and state["/sink"] == 0
+                print("PASS native TLS trust, hostname, redirect refusal, topic isolation and publish under concurrent subscriptions")
+            finally:
+                finish.set()
+                server.shutdown()
+                worker.join(timeout=5)
+
+
+if __name__ == "__main__":
+    main()
