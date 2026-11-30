@@ -34,3 +34,7 @@ For repeated local Preview installs, `tools/sign-preview.sh input.apk output.apk
 Subscriptions use up to eight independent ntfy streams, per-topic replay cursors, and one bounded 50-message inbox. Topic filters are local; an unauthorized topic retries without stopping other subscriptions. Reconnect replay depends on server retention. No automatic cross-topic publishing.
 
 Optional explicit connection-profile storage: Android Keystore encrypted no-backup file; Linux desktop Secret Service via libsecret. Both default to memory-only, require explicit save/load/forget, never autoconnect and have no plaintext fallback. Linux requires an available trusted keyring service and provider-dependent storage protections. No persistent inbox history.
+
+### Preview signing recovery
+
+Use `tools/verify-preview-recovery.sh trusted-preview.apk recovered-key-directory` to validate a separately restored owner-only copy of the Preview key and password against a previously trusted, checksum-verified APK. It compares certificate identity and performs a disposable signing operation, without installing or replacing the key. CI tests only synthetic keys and verifies that incorrect identity and unsafe permissions are rejected. This is not a backup tool or production-signing provisioner. Preserve the original signer and record a trusted APK/checksum separately; an independently encrypted backup with tested restore is required before relying on recovery.
