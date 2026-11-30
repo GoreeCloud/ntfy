@@ -12,6 +12,6 @@ QtObject {
     readonly property color softText: "#505B70"
     readonly property color outline: "#CED3DF"
     readonly property color brand: "#5146C8"
-    readonly property color onBrand: "#FFFFFF"
+    readonly property color brandForeground: "#FFFFFF"
     readonly property color brandContainer: "#E8E5FF"
 }

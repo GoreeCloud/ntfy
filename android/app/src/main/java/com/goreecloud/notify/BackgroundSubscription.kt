@@ -72,6 +72,7 @@ internal object BackgroundSession {
 class BackgroundSubscription : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var worker: Job? = null
+    private var consentMonitor: Job? = null
     private val manager by lazy { getSystemService(NotificationManager::class.java) }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -123,6 +124,19 @@ class BackgroundSubscription : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
+        consentMonitor = scope.launch {
+            while (isActive) {
+                val visible = manager.areNotificationsEnabled() &&
+                    (manager.getNotificationChannel("notify_background")?.importance ?: NotificationManager.IMPORTANCE_NONE) != NotificationManager.IMPORTANCE_NONE
+                if (!visible) {
+                    BackgroundSession.clear()
+                    worker?.cancel()
+                    stopSelf()
+                    break
+                }
+                delay(3000)
+            }
+        }
         worker = scope.launch {
             val seen = LinkedHashSet<String>()
             var cursor = "10m"
@@ -164,6 +178,7 @@ class BackgroundSubscription : Service() {
     }
 
     override fun onDestroy() {
+        consentMonitor?.cancel()
         scope.cancel()
         BackgroundSession.serviceDestroyed()
         manager.cancel(1702)

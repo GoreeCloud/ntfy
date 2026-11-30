@@ -22,4 +22,4 @@ Apache-2.0 GoreeCloud client code adapted from preserved local November 25 sourc
 
 ## Verification and artifacts
 
-GitHub Actions verifies Android unit tests and native builds, a Linux installation tree, and an isolated pinned ntfy protocol fixture. Debug APKs use development signing; different CI signing keys may require uninstalling an earlier debug build (which can remove its data). These packages are not production releases. Linux archive requires Qt 6.12-compatible runtime libraries and manual installation. A failed or timed-out publish is not automatically retried.
+GitHub Actions verifies Android unit tests and native builds, a Linux offline Qt Quick startup smoke test and installation tree, and an isolated pinned ntfy protocol fixture. Debug APKs use development signing; different CI signing keys may require uninstalling an earlier debug build (which can remove its data). These packages are not production releases. Linux archive requires Qt 6.12-compatible runtime libraries and manual installation. A failed or timed-out publish is not automatically retried.
