@@ -5,14 +5,14 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.pm.PackageManager
+import android.content.Intent
+import android.provider.Settings
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -25,6 +25,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
@@ -88,7 +90,7 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
     var title by remember { mutableStateOf("") }
     var body by remember { mutableStateOf("") }
     var priority by remember { mutableIntStateOf(3) }
-    var status by remember { mutableStateOf("Connect to your private notification server") }
+    var status by remember { mutableStateOf(BackgroundSession.state.value.takeIf { it.active }?.status ?: "Connect to your private notification server") }
     var messages by remember { mutableStateOf<List<Notice>>(emptyList()) }
     var search by remember { mutableStateOf("") }
     var minimumPriority by remember { mutableIntStateOf(1) }
@@ -110,11 +112,6 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
     var alertsEnabled by remember { mutableStateOf(BackgroundSession.config?.alerts ?: false) }
     val scope = rememberCoroutineScope()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    val permissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        status = if (granted) "Notification permission enabled" else "In-app notifications only"
-    }
     val valid = remember(server, token, topic) { NotifyApi.validConnection(server, token, topic) }
     val ready = connected && valid
 
@@ -239,7 +236,7 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
             if (!ready) {
                 NotifyEmptyState("Your inbox is ready", "Connect to your private notification server to start receiving messages.", R.drawable.gc_bell) { Button(onClick = { page = "settings" }) { Text("Set up connection") } }
             } else if (messages.isEmpty()) {
-                NotifyEmptyState("All caught up", "New notifications will appear here as they arrive.", R.drawable.gc_bell) {}
+                NotifyEmptyState("No notifications yet", "Messages will appear here after they are received. Check the connection status above.", R.drawable.gc_bell) {}
             } else if (filtered.isEmpty()) {
                 NotifyEmptyState("No matching notifications", "Try clearing the search or filters.", R.drawable.gc_list) { TextButton(onClick = { search = ""; filterTopic = ""; minimumPriority = 1 }) { Text("Clear filters") } }
             } else {
@@ -261,7 +258,7 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
                             Text("Topics", style = MaterialTheme.typography.headlineLarge)
                             Text("Manage your subscription topics.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                             NotifyPanel {
-                                Text("Subscribed topics", style = MaterialTheme.typography.titleMedium)
+                                Text(if (connected) "Session topics" else "Configured topics", style = MaterialTheme.typography.titleMedium)
                                 if (subscribed.isEmpty()) Text("Enter valid topic names in Settings.")
                                 subscribed.forEach { name ->
                                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -338,12 +335,14 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
                 value = server, onValueChange = { server = it.take(2048) }, enabled = !connected && !profileBusy,
                 label = { Text("HTTPS server URL") },
                 placeholder = { Text("https://ntfy.goreecloud.com") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                 modifier = Modifier.fillMaxWidth(), singleLine = true
             )
             OutlinedTextField(
                 value = token, onValueChange = { token = it.take(256) }, enabled = !connected && !profileBusy,
                 label = { Text("Access token (memory only)") },
                 visualTransformation = PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                 modifier = Modifier.fillMaxWidth(), singleLine = true
             )
             OutlinedTextField(
@@ -359,7 +358,7 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
                     token = ""; messages = emptyList(); search = ""; mutedTopics = emptySet(); alertMinimum = 1; alertsEnabled = false; minimumPriority = 1; filterTopic = ""; publishTopic = ""; status = "Disconnected"
                 } else if (backgroundEnabled) {
                     connected = BackgroundSession.start(context, BackgroundSession.Config(server, token, topic, alertsEnabled, mutedTopics.toSet(), alertMinimum))
-                    status = if (connected) "Starting background subscription" else "Background start blocked · enable notification permission"
+                    status = if (connected) "Starting background subscription" else "Background start blocked · check notification permission and channel"
                 } else { connected = true; status = "Connecting…" }
             }) { Text(if (connected) "Disconnect" else "Connect") }
 
@@ -446,9 +445,12 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
                 "stop via Disconnect in the app or ongoing notification. No restart after reboot or process death.",
                 style = MaterialTheme.typography.bodySmall)
             OutlinedButton(onClick = {
-                if (Build.VERSION.SDK_INT >= 33) {
-                    permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                } else status = "OS notification permission is available"
+                try {
+                    context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                        .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
+                } catch (_: Exception) {
+                    status = "Open Android Settings to manage notification access"
+                }
             }) { Text("Manage Android notification permission") }
 
 

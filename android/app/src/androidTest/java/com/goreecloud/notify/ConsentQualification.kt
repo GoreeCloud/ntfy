@@ -16,7 +16,15 @@ internal object ConsentQualification {
         check(!BackgroundSession.state.value.active && BackgroundSession.config == null)
         var activity: android.app.Activity? = null
         try {
-            if (mode == "consent-denied" || mode == "consent-cleared") {
+            if (mode == "channel-blocked") {
+                check(manager.areNotificationsEnabled())
+                manager.createNotificationChannel(android.app.NotificationChannel("notify_background",
+                    "Synthetic disabled channel", NotificationManager.IMPORTANCE_NONE))
+                check(manager.getNotificationChannel("notify_background").importance == NotificationManager.IMPORTANCE_NONE)
+                instrument.runOnMainSync { check(!BackgroundSession.start(context, config)) }
+                check(!BackgroundSession.state.value.active && BackgroundSession.config == null)
+                check(manager.activeNotifications.none { it.id == 1701 || it.id == 1702 })
+            } else if (mode == "consent-denied" || mode == "consent-cleared") {
                 if (mode == "consent-denied") {
                     check(!manager.areNotificationsEnabled())
                     instrument.runOnMainSync { check(!BackgroundSession.start(context, config)) }
