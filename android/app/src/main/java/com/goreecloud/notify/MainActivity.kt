@@ -70,6 +70,9 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
     var priority by remember { mutableIntStateOf(3) }
     var status by remember { mutableStateOf("Connect to your private notification server") }
     var messages by remember { mutableStateOf<List<Notice>>(emptyList()) }
+    var search by remember { mutableStateOf("") }
+    var minimumPriority by remember { mutableIntStateOf(1) }
+    val filtered = remember(messages, search, minimumPriority) { InboxFilter.apply(messages, search, minimumPriority) }
     var sending by remember { mutableStateOf(false) }
     var connected by remember { mutableStateOf(BackgroundSession.config != null) }
     var backgroundEnabled by remember { mutableStateOf(BackgroundSession.config != null) }
@@ -93,6 +96,7 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
             if (!background.active) {
                 connected = false
                 token = ""
+                search = ""; minimumPriority = 1
                 messages = emptyList()
                 status = "Background subscription stopped"
             } else {
@@ -182,7 +186,7 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
                 if (connected) {
                     connected = false
                     if (backgroundEnabled) BackgroundSession.stop(context)
-                    token = ""; messages = emptyList(); status = "Disconnected"
+                    token = ""; messages = emptyList(); search = ""; minimumPriority = 1; status = "Disconnected"
                 } else if (backgroundEnabled) {
                     connected = BackgroundSession.start(context, BackgroundSession.Config(server, token, topic, alertsEnabled))
                     status = if (connected) "Starting background subscription" else "Background start blocked · enable notification permission"
@@ -248,13 +252,22 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
             ) { Text(if (sending) "Publishing…" else "Publish notification") }
 
             HorizontalDivider()
-            Text("Inbox · ${messages.size} recent", style = MaterialTheme.typography.titleLarge)
+            Text("Inbox · ${filtered.size} of ${messages.size} recent", style = MaterialTheme.typography.titleLarge)
+            OutlinedTextField(value = search, onValueChange = { search = it.take(160) },
+                label = { Text("Search inbox") }, singleLine = true,
+                modifier = Modifier.fillMaxWidth())
+            Text("Minimum priority: $minimumPriority")
+            Slider(value = minimumPriority.toFloat(), onValueChange = { minimumPriority = it.toInt() },
+                valueRange = 1f..5f, steps = 3)
+            OutlinedButton(onClick = { search = ""; minimumPriority = 1 }) { Text("Clear filters") }
             if (!ready) {
                 Text("Enter your HTTPS ntfy server, access token and topic, then connect.")
             } else if (messages.isEmpty()) {
                 Text("Waiting for notifications.")
+            } else if (filtered.isEmpty()) {
+                Text("No messages match these filters.")
             } else {
-                messages.forEach { notice ->
+                filtered.forEach { notice ->
                     ElevatedCard(Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text("Priority ${notice.priority}", style = MaterialTheme.typography.labelMedium)

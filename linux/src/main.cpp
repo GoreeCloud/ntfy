@@ -56,6 +56,13 @@ int main(int argc, char *argv[]) {
         }
     });
     if (trayAvailable) trayCheck.start();
+    if (smoke) {
+        const QVariantList sample{QVariantMap{{"title", "Garden"}, {"body", "Water"}, {"priority", 2}},
+            QVariantMap{{"title", "Backup"}, {"body", "GARDEN"}, {"priority", 5}}};
+        if (client.filterMessages(" garden ", 1, sample).size() != 2 ||
+            client.filterMessages("garden", 3, sample).size() != 1 ||
+            !client.filterMessages("missing", 1, sample).isEmpty()) return 3;
+    }
     if (smoke) QTimer::singleShot(1200, &app, [&]() {
         app.exit(qmlWarning || !window->isVisible() || client.publishing() ? 2 : 0);
     });

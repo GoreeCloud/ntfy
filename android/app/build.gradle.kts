@@ -14,9 +14,16 @@ android {
         targetSdk = 36
         versionCode = 1
         versionName = "0.1.0"
+        manifestPlaceholders["notifyLabel"] = "GoreeCloud Notify"
     }
 
     buildTypes {
+        debug {
+            // Side-by-side test package; never replace the family's installed app.
+            applicationIdSuffix = ".preview"
+            versionNameSuffix = "-preview"
+            manifestPlaceholders["notifyLabel"] = "GoreeCloud Notify Preview"
+        }
         release {
             isMinifyEnabled = false
         }

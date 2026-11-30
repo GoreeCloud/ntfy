@@ -16,6 +16,8 @@ ApplicationWindow {
     property bool compact: width < 820
     property bool connected: false
     property bool keepInTray: false
+    property var filteredMessages: notify.filterMessages(searchInput.text, minimumPriority.currentIndex + 1, notify.messages)
+    onConnectedChanged: if (!connected) { searchInput.clear(); minimumPriority.currentIndex = 0 }
 
     onClosing: function(close) {
         if (keepInTray && trayAvailable && connected) {
@@ -221,25 +223,43 @@ ApplicationWindow {
                         Layout.fillWidth: true
                         Label { text: "Inbox"; font.pixelSize: 21; font.bold: true; color: GoreeTokens.text }
                         Item { Layout.fillWidth: true }
-                        Label { text: notify.messages.length + " recent"; color: GoreeTokens.softText }
+                        Label { text: root.filteredMessages.length + " of " + notify.messages.length; color: GoreeTokens.softText }
+                    }
+                    TextField {
+                        id: searchInput
+                        Layout.fillWidth: true
+                        maximumLength: 160
+                        placeholderText: "Search inbox"
+                        Accessible.name: "Search inbox"
+                    }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Label { text: "Minimum priority"; color: GoreeTokens.softText }
+                        ComboBox {
+                            id: minimumPriority
+                            Layout.fillWidth: true
+                            model: ["All", "Low", "Default", "High", "Urgent"]
+                            Accessible.name: "Minimum priority"
+                        }
+                        Button { text: "Clear"; onClicked: { searchInput.clear(); minimumPriority.currentIndex = 0 } }
                     }
                     Label {
-                        visible: notify.messages.length === 0
+                        visible: root.filteredMessages.length === 0
                         Layout.fillWidth: true
                         Layout.fillHeight: true
-                        text: "Connect to a topic or publish a message to get started."
+                        text: notify.messages.length === 0 ? "Connect to a topic or publish a message to get started." : "No messages match these filters."
                         color: GoreeTokens.softText
                         horizontalAlignment: Text.AlignHCenter
                         verticalAlignment: Text.AlignVCenter
                         wrapMode: Text.Wrap
                     }
                     ListView {
-                        visible: notify.messages.length > 0
+                        visible: root.filteredMessages.length > 0
                         Layout.fillWidth: true
                         Layout.fillHeight: true
                         clip: true
                         spacing: 12
-                        model: notify.messages
+                        model: root.filteredMessages
                         delegate: Rectangle {
                             required property var modelData
                             width: ListView.view.width
