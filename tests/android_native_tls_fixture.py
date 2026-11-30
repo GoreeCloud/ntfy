@@ -19,7 +19,8 @@ def main():
         mapping = subprocess.check_output(adb + ["reverse", "--list"], text=True, timeout=5)
         if any(endpoint in line.split() for line in mapping.splitlines()):
             raise RuntimeError("Existing ADB reverse mapping preserved")
-        subprocess.run(adb + ["reverse", "--no-rebind", endpoint, endpoint], check=True, timeout=5)
+        print(f"START Android native TLS {mode}", flush=True)
+        subprocess.run(adb + ["reverse", "--no-rebind", endpoint, endpoint], check=True, timeout=5, stdout=subprocess.DEVNULL)
         try:
             public = base64.b64encode(pathlib.Path(cert).read_bytes()).decode("ascii")
             result = subprocess.run(adb + ["shell", "am", "instrument", "-w", "-r",
@@ -28,9 +29,9 @@ def main():
                 capture_output=True, timeout=45 if mode == "trusted" else 20)
             assert result.returncode == 0 and "INSTRUMENTATION_CODE: -1" in result.stdout, "Android fixture failed"
             assert f"PASS: Android native TLS {mode}" in result.stdout
-            print(f"PASS Android native TLS {mode}")
+            print(f"PASS Android native TLS {mode}", flush=True)
         finally:
-            subprocess.run(adb + ["reverse", "--remove", endpoint], check=True, timeout=5)
+            subprocess.run(adb + ["reverse", "--remove", endpoint], check=True, timeout=5, stdout=subprocess.DEVNULL)
 
     run_fixture(run_client)
 
