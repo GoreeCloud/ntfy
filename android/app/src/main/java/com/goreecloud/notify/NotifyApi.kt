@@ -59,11 +59,36 @@ object NotifyApi {
         return output.toString(StandardCharsets.UTF_8.name())
     }
 
+    // Existing saved bearer tokens remain compatible. A Basic value contains a
+    // space, which was never valid in the old bearer-token schema.
+    internal fun basicCredential(username: String, password: String): String {
+        require(username.length in 1..128 && username.all { it.code in 33..126 && it != ':' })
+        require(password.isNotEmpty() && password.toByteArray(Charsets.UTF_8).size <= 256 &&
+            password.none { it.isISOControl() })
+        return "Basic " + java.util.Base64.getEncoder().encodeToString("$username:$password".toByteArray(Charsets.UTF_8))
+    }
+
+    internal fun basicParts(value: String): Pair<String, String>? {
+        if (!value.startsWith("Basic ")) return null
+        require(value.length <= 522)
+        val raw = java.util.Base64.getDecoder().decode(value.substring(6))
+        val decoded = raw.toString(Charsets.UTF_8)
+        val separator = decoded.indexOf(':')
+        require(separator > 0)
+        val parts = decoded.substring(0, separator) to decoded.substring(separator + 1)
+        require(basicCredential(parts.first, parts.second) == value)
+        return parts
+    }
+
+    internal fun authorization(value: String): String {
+        if (basicParts(value) != null) return value
+        require(value.length in 1..256 && value.all { it.code in 33..126 }) { "Invalid access token" }
+        return "Bearer $value"
+    }
+
     internal fun validatedOrigin(server: String, token: String, topic: String): String {
         require(server.length in 1..2048 && server.none { it.isWhitespace() || it.isISOControl() || it == '\\' })
-        require(token.length in 1..256 && token.all { it.code in 33..126 }) {
-            "Enter a private 1-256-character token with no whitespace"
-        }
+        authorization(token)
         require(topicPattern.matches(topic)) { "Invalid single topic" }
         val base = runCatching { URI(server) }.getOrNull()
             ?: throw IllegalArgumentException("Invalid HTTPS origin")
@@ -94,7 +119,7 @@ object NotifyApi {
             readTimeout = 10_000
             useCaches = false
             instanceFollowRedirects = false
-            setRequestProperty("Authorization", "Bearer $token")
+            setRequestProperty("Authorization", authorization(token))
             setRequestProperty("Accept", "application/json")
         }
     }

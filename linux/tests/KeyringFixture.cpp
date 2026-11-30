@@ -1,4 +1,5 @@
 #include "ProfileStore.h"
+#include "NotifyCredential.h"
 #include <QCoreApplication>
 #include <QTimer>
 #include <QDebug>
@@ -11,7 +12,7 @@ int main(int argc, char **argv) {
     if (qEnvironmentVariable("NOTIFY_ISOLATED_KEYRING_FIXTURE") != "1") return 2;
     const bool available = args.at(1) == "available";
     const QString server = "https://notify.example.invalid";
-    const QString token = "synthetic-keyring-fixture-only";
+    QString token = "synthetic-keyring-fixture-only";
     const QString topics = "alpha,beta";
     ProfileStore store;
     int step = 0;
@@ -19,7 +20,7 @@ int main(int argc, char **argv) {
     bool loaded = false;
     QObject::connect(&store, &ProfileStore::result, &app, [&](const QString &message) { outcome = message; });
     QObject::connect(&store, &ProfileStore::loaded, &app, [&](const QString &s, const QString &t, const QString &n) {
-        if (step != 2 || s != server || t != token || n != topics) { app.exit(3); return; }
+        if ((step != 2 && step != 6) || s != server || t != token || n != topics) { app.exit(3); return; }
         loaded = true;
     });
     QObject::connect(&store, &ProfileStore::busyChanged, &app, [&]() {
@@ -31,6 +32,12 @@ int main(int argc, char **argv) {
         } else if (step == 1 && outcome.contains("saved")) {
             step = 2; store.load();
         } else if (step == 2 && outcome.contains("loaded") && loaded) {
+            step = 5; loaded = false;
+            token = NotifyCredential::basic("fixture", "synthetic password");
+            store.save(server, token, topics);
+        } else if (step == 5 && outcome.contains("saved")) {
+            step = 6; store.load();
+        } else if (step == 6 && outcome.contains("loaded") && loaded) {
             step = 3; store.forget();
         } else if (step == 3 && outcome.contains("removed")) {
             step = 4; loaded = false; store.load();

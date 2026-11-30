@@ -1,5 +1,6 @@
 #include <libsecret/secret.h>
 #include "ProfileStore.h"
+#include "NotifyCredential.h"
 #include <QtConcurrent/QtConcurrentRun>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -19,8 +20,7 @@ bool valid(const QVariantMap &fields) {
     const QUrl url(server, QUrl::StrictMode);
     if (server.size() > 2048 || !url.isValid() || url.scheme() != "https" || url.host().isEmpty() ||
         url.authority().contains('@') || url.authority().endsWith(':') || url.port(-1) == 0 || server.contains(QRegularExpression(QStringLiteral("[\\s\\x00-\\x1f\\x7f\\\\]"))) || (!url.path().isEmpty() && url.path() != "/") ||
-        url.hasQuery() || url.hasFragment() || token.isEmpty() || token.size() > 256 ||
-        token.contains(QRegularExpression("[^!-~]")) || topics.size() > 600) return false;
+        url.hasQuery() || url.hasFragment() || NotifyCredential::authorization(token).isEmpty() || topics.size() > 600) return false;
     const auto names = topics.split(',');
     if (names.isEmpty() || names.size() > 8) return false;
     QSet<QString> seen;
@@ -43,7 +43,7 @@ ProfileStore::~ProfileStore() {
 
 void ProfileStore::save(const QString &server, const QString &token, const QString &topics) {
     const QVariantMap fields{{"server", server}, {"token", token}, {"topics", topics}};
-    if (!valid(fields)) { emit result(QStringLiteral("Enter valid HTTPS origin, access token and topics")); return; }
+    if (!valid(fields)) { emit result(QStringLiteral("Enter valid HTTPS origin, credentials and topics")); return; }
     launch("save", fields);
 }
 

@@ -4,7 +4,7 @@ Native Android and Linux clients for a user-managed [ntfy](https://ntfy.sh/) ser
 
 - Android: Kotlin and Jetpack Compose, GoreeCloud UI Material 3 Expressive theme and floating navigation. See [native interface refresh](docs/android-modern-ui.md).
 - Linux: Qt Quick 6.12 and D-Bus desktop notifications.
-- Connect explicitly to an HTTPS origin using a scoped ntfy access token, select up to eight comma-separated topics, receive independent live JSON streams with initial ten-minute replay and reconnect cursor (up to 50 displayed), and publish text with a title and priority to an explicitly selected subscribed topic.
+- Connect explicitly to an HTTPS origin using an ntfy username/password or scoped access token, select up to eight comma-separated topics, receive independent live JSON streams with initial ten-minute replay and reconnect cursor (up to 50 displayed), and publish text with a title and priority to an explicitly selected subscribed topic.
 - Opt-in generic OS alerts while the application is active. Tokens and inbox are session-memory only; no telemetry, Firebase, third-party relay, or automatic URL/action execution.
 - Both clients use ntfy JSON streaming and JSON publish, not a separate GoreeCloud server. Reconnect retries are capped at 30 seconds; cached replay depends on server retention. Optional session-only Android foreground service and Linux system tray reception, off by default; no guaranteed background delivery or restart after process death. CI preserves a debug APK and Linux install tree with checksums; Linux needs a compatible Qt runtime.
 
@@ -14,7 +14,7 @@ Android: full JDK 17+, Android SDK 36. Run `cd android && ./gradlew :app:assembl
 
 Linux: Qt 6.12.0 Quick, QuickControls2, Network, DBus, Widgets and Concurrent; libsecret-1 development headers, CMake 3.26+, C++17. Run `cmake -S linux -B build/linux && cmake --build build/linux`. Launch `build/linux/goreecloud-notify`.
 
-Use a private HTTPS ntfy instance with topic ACLs and least-privilege access tokens. No server is preselected or contacted without explicit input. Do not rely on this preview for urgent or emergency delivery.
+Use a private HTTPS ntfy instance with topic ACLs and least-privilege access tokens. The editable GoreeCloud server is prefilled; no server is contacted without explicit sign-in. Do not rely on this preview for urgent or emergency delivery.
 
 ## Provenance and licensing
 
@@ -56,3 +56,7 @@ python3 tools/linux-preview-install.py --root "$NOTIFY_INSTALL_ROOT" launch --qt
 ```
 
 Install updates beside the old version, activate using the exact previous digest, roll back by activating the retained old digest, and remove only inactive versions. Launch verifies managed file hashes and requires explicitly selected Qt 6.12.0; the installation is not a system package or a sandbox for untrusted executables. Keep the trusted archive checksum separately; the local manifest is not a signature. Do not run as root. The installer does not create a desktop-menu entry or remove user profile data.
+
+### Sign in
+
+Username and password are the default authentication method. The prefilled GoreeCloud HTTPS ntfy origin is editable; no connection occurs until the user explicitly signs in. Access token remains an alternative. Both subscribe and publish use the selected authentication method over verified HTTPS; redirects are refused, and rejected topics stop retrying. Existing token profiles still load. Saving credentials is explicit and uses Android Keystore or Linux Secret Service; forgetting a local profile does not change the server password or revoke server tokens. Password mode uses HTTP Basic authentication, not GoreeCloud Identity SSO. Use a scoped token when least privilege is preferable. No real credentials are required for the isolated test suites.

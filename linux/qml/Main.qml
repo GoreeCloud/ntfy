@@ -15,6 +15,11 @@ ApplicationWindow {
 
     property bool compact: width < 820
     property bool connected: false
+    property string credential: authMode.currentIndex === 0
+        ? notify.basicCredential(usernameInput.text, passwordInput.text)
+        : (/^[!-~]{1,256}$/.test(tokenInput.text) ? tokenInput.text : "")
+    function clearCredentials() { usernameInput.clear(); passwordInput.clear(); tokenInput.clear() }
+
     property bool keepInTray: false
     property string profileAction: ""
     property string profileStatus: ""
@@ -24,7 +29,11 @@ ApplicationWindow {
         function onLoaded(server, token, topics) {
             if (!root.connected) {
                 serverInput.text = server
-                tokenInput.text = token
+                root.clearCredentials()
+                var parts = notify.basicParts(token)
+                authMode.currentIndex = parts.length === 2 ? 0 : 1
+                if (parts.length === 2) { usernameInput.text = parts[0]; passwordInput.text = parts[1] }
+                else tokenInput.text = token
                 topicInput.text = topics
             }
         }
@@ -40,12 +49,12 @@ ApplicationWindow {
             wrapMode: Text.Wrap
             text: root.profileAction === "save" ? "Replace the local keyring profile with these connection fields." :
                 root.profileAction === "load" ? "Replace connection fields without connecting." :
-                "Remove the local keyring profile. This does not revoke the server token."
+                "Remove the local keyring profile. This does not change the password or revoke a token."
         }
         onAccepted: {
-            if (root.profileAction === "save") profiles.save(serverInput.text, tokenInput.text, topicInput.text)
+            if (root.profileAction === "save") profiles.save(serverInput.text, root.credential, topicInput.text)
             else if (root.profileAction === "load") profiles.load()
-            else { tokenInput.clear(); profiles.forget() }
+            else { root.clearCredentials(); profiles.forget() }
         }
     }
     property string selectedPublishTopic: ""
@@ -70,7 +79,7 @@ ApplicationWindow {
             connected = false
             notify.stop()
             notify.apiToken = ""
-            tokenInput.clear()
+            root.clearCredentials()
         }
     }
 
@@ -119,7 +128,7 @@ ApplicationWindow {
                         TextField {
                             Layout.fillWidth: true
                             id: serverInput
-                            text: ""
+                            text: "https://ntfy.goreecloud.com"
                             enabled: !root.connected && !profiles.busy
                             Accessible.name: "Server URL"
 
@@ -128,15 +137,43 @@ ApplicationWindow {
                     }
                     ColumnLayout {
                         Layout.fillWidth: true
-                        Label { text: "API token (memory only)"; color: GoreeTokens.softText }
-                        TextField {
+                        Label { text: "Authentication"; color: GoreeTokens.softText }
+                        ComboBox {
+                            id: authMode
                             Layout.fillWidth: true
-                            id: tokenInput
+                            model: ["Username & password", "Access token"]
+                            enabled: !root.connected && !profiles.busy
+                            Accessible.name: "Authentication method"
+                            onActivated: root.clearCredentials()
+                        }
+                        TextField {
+                            id: usernameInput
+                            visible: authMode.currentIndex === 0
+                            Layout.fillWidth: true
+                            enabled: !root.connected && !profiles.busy
+                            placeholderText: "Username"
+                            Accessible.name: "Username"
+                            maximumLength: 129
+                        }
+                        TextField {
+                            id: passwordInput
+                            visible: authMode.currentIndex === 0
+                            Layout.fillWidth: true
                             enabled: !root.connected && !profiles.busy
                             echoMode: TextInput.Password
-                            Accessible.name: "API token"
+                            placeholderText: "Password"
+                            Accessible.name: "Password"
+                            maximumLength: 257
+                        }
+                        TextField {
+                            id: tokenInput
+                            visible: authMode.currentIndex === 1
+                            Layout.fillWidth: true
+                            enabled: !root.connected && !profiles.busy
+                            echoMode: TextInput.Password
+                            Accessible.name: "Access token"
                             placeholderText: "Private API token"
-
+                            maximumLength: 257
                         }
                     }
                     ColumnLayout {
@@ -148,7 +185,7 @@ ApplicationWindow {
                             text: "general"
                             enabled: !root.connected && !profiles.busy
                             Accessible.name: "Comma-separated topics"
-                            maximumLength: 600
+                            maximumLength: 601
 
                         }
                     }
@@ -156,11 +193,11 @@ ApplicationWindow {
                 RowLayout {
                     Layout.fillWidth: true
                     Button {
-                        text: root.connected ? "Disconnect" : "Connect"
-                        enabled: !profiles.busy && (root.connected || notify.validConnection(serverInput.text, tokenInput.text, topicInput.text))
+                        text: root.connected ? "Sign out" : "Sign in"
+                        enabled: !profiles.busy && (root.connected || notify.validConnection(serverInput.text, root.credential, topicInput.text))
                         onClicked: {
-                            if (root.connected) { root.connected = false; notify.stop(); notify.apiToken = ""; tokenInput.clear() }
-                            else { notify.serverUrl = serverInput.text; notify.topic = topicInput.text; notify.apiToken = tokenInput.text; root.connected = true; notify.refresh() }
+                            if (root.connected) { root.connected = false; notify.stop(); notify.apiToken = ""; root.clearCredentials() }
+                            else { notify.serverUrl = serverInput.text; notify.topic = topicInput.text; notify.apiToken = root.credential; root.connected = true; notify.refresh() }
                         }
                     }
                     Switch {
@@ -175,7 +212,7 @@ ApplicationWindow {
                 RowLayout {
                     Layout.fillWidth: true
                     Label { text: "Optional desktop keyring"; color: GoreeTokens.softText }
-                    Button { text: "Save"; enabled: !root.connected && !profiles.busy && root.subscribedTopics.length > 0 && tokenInput.text.length > 0; onClicked: { root.profileAction = "save"; profileConfirm.open() } }
+                    Button { text: "Save"; enabled: !root.connected && !profiles.busy && notify.validConnection(serverInput.text, root.credential, topicInput.text); onClicked: { root.profileAction = "save"; profileConfirm.open() } }
                     Button { text: "Load"; enabled: !root.connected && !profiles.busy; onClicked: { root.profileAction = "load"; profileConfirm.open() } }
                     Button { text: "Forget"; enabled: !root.connected && !profiles.busy; onClicked: { root.profileAction = "forget"; profileConfirm.open() } }
                 }

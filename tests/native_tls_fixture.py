@@ -1,6 +1,7 @@
 """Synthetic loopback HTTPS qualification of the real Linux NotifyClient.
 No production servers, credentials, or OS trust-store modifications.
 """
+import base64
 import collections
 import http.server
 import json
@@ -16,7 +17,8 @@ import urllib.parse
 TOKEN = "Bearer synthetic-fixture-token"
 
 
-def run_fixture(run_client, background=False):
+def run_fixture(run_client, background=False, basic=False):
+    expected_auth = "Basic " + base64.b64encode(b"fixture:synthetic password").decode() if basic else TOKEN
     with tempfile.TemporaryDirectory(prefix="notify-native-tls-") as directory:
         root = pathlib.Path(directory)
         cert, key = root / "fixture.pem", root / "fixture.key"
@@ -45,7 +47,7 @@ def run_fixture(run_client, background=False):
                 pass
 
             def check_token(self):
-                if self.headers.get("Authorization") == TOKEN:
+                if self.headers.get("Authorization") == expected_auth:
                     return True
                 with lock:
                     failures.append("missing or incorrect synthetic auth")
@@ -191,7 +193,7 @@ def run_fixture(run_client, background=False):
                     run_client(mode, server.server_port, cert)
                     with lock:
                         assert state["requests"] == 0, "HTTP request reached server after TLS rejection"
-                run_client("trusted", server.server_port, cert)
+                run_client("trusted-basic" if basic else "trusted", server.server_port, cert)
                 with lock:
                     assert not failures, failures
                     assert state["alpha_initial"] >= 1 and state["alpha_resume"] >= 1
@@ -208,9 +210,10 @@ def run_fixture(run_client, background=False):
 
 def main():
     executable = pathlib.Path(sys.argv[1]).resolve(strict=True)
-    run_fixture(lambda mode, port, cert: subprocess.run(
-        [str(executable), mode, str(port), str(cert)], check=True,
-        timeout=22 if mode == "trusted" else 8))
+    for basic in (False, True):
+        run_fixture(lambda mode, port, cert: subprocess.run(
+            [str(executable), mode, str(port), str(cert)], check=True,
+            timeout=22 if mode.startswith("trusted") else 8), basic=basic)
 
 
 if __name__ == "__main__":

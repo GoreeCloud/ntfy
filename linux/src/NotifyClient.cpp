@@ -136,12 +136,12 @@ bool NotifyClient::validConnection(const QString &server, const QString &token, 
         (url.port(-1) == -1 || (url.port(-1) > 0 && url.port(-1) <= 65535)) &&
         (url.path().isEmpty() || url.path() == QStringLiteral("/")) &&
         !url.hasQuery() && !url.hasFragment() && !topics(topicList).isEmpty() &&
-        !token.isEmpty() && token.size() <= 256 && !token.contains(QRegularExpression(QStringLiteral("[^!-~]")));
+        !NotifyCredential::authorization(token).isEmpty();
 }
 
 bool NotifyClient::ready() {
     if (!validConnection(m_serverUrl, m_apiToken, m_topic)) {
-        setStatus(QStringLiteral("Use an HTTPS origin, valid topics and a valid access token"));
+        setStatus(QStringLiteral("Use an HTTPS origin, valid topics and a valid credentials"));
         return false;
     }
     return true;
@@ -151,10 +151,11 @@ QNetworkRequest NotifyClient::makeRequest(const QString &suffix) const {
     QUrl url(m_serverUrl);
     url.setPath(suffix);
     QNetworkRequest request(url);
-    request.setRawHeader("Authorization", QByteArray("Bearer ") + m_apiToken.toUtf8());
+    request.setRawHeader("Authorization", NotifyCredential::authorization(m_apiToken));
+    request.setAttribute(QNetworkRequest::AuthenticationReuseAttribute, QNetworkRequest::Manual);
     request.setRawHeader("Accept", "application/json");
     request.setTransferTimeout(12000);
-    // Do not forward a bearer token to any redirect target, even with a
+    // Do not forward credentials to any redirect target, even with a
     // same-origin redirect that could be misconfigured upstream.
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
                          QNetworkRequest::ManualRedirectPolicy);
@@ -171,7 +172,7 @@ void NotifyClient::updateStreamStatus() {
         truncated = truncated || state->truncated;
     }
     setStatus(QStringLiteral("%1/%2 topics live").arg(online).arg(m_streams.size()) +
-        (blocked ? QStringLiteral(" · %1 rejected; disconnect to change settings").arg(blocked) : QString()) +
+        (blocked ? QStringLiteral(" · %1 rejected; check credentials and topic access").arg(blocked) : QString()) +
         (online + blocked < m_streams.size() ? QStringLiteral(" · connecting/retrying") : QString()) +
         (truncated ? QStringLiteral(" · older history truncated") : QString()));
 }
