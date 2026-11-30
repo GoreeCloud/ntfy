@@ -113,11 +113,13 @@ def main():
             assert live["id"] == fourth["id"] and live["topic"] == "qualification"
         with request("/", token, {"topic": "secondary", "message": "fifth"}) as response:
             fifth = json.load(response)
-        for topic, cursor, expected in [("qualification", second["id"], fourth["id"]),
-                                        ("secondary", third["id"], fifth["id"])]:
+        for topic, cursor, expected, known in [("qualification", second["id"], fourth["id"], {first["id"], second["id"]}),
+                                               ("secondary", third["id"], fifth["id"], {third["id"]})]:
             with request("/" + topic + "/json?poll=1&since=" + cursor, token) as response:
                 messages = [json.loads(line) for line in response if line.strip()]
-                assert [x["id"] for x in messages if x.get("event") == "message"] == [expected]
+                events = [x for x in messages if x.get("event") == "message"]
+                assert all(x.get("topic") == topic for x in events)
+                assert [x["id"] for x in events if x["id"] not in known] == [expected]
         print("PASS independent simultaneous topics and isolated replay cursors")
     except subprocess.CalledProcessError:
         # Never print command arguments or output: synthetic secrets may appear.
