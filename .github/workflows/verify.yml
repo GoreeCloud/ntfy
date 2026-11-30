@@ -56,6 +56,11 @@ jobs:
         run: cmake -S linux -B build/linux -DCMAKE_BUILD_TYPE=Release
       - name: Compile native Linux client
         run: cmake --build build/linux --parallel 2
+      - name: Run offline Qt Quick startup smoke test
+        env:
+          QT_QPA_PLATFORM: offscreen
+          QT_QUICK_BACKEND: software
+        run: timeout 20s build/linux/goreecloud-notify --smoke-test
       - name: Package Linux installation tree (requires Qt runtime)
         run: |
           cmake --install build/linux --prefix "$PWD/stage"

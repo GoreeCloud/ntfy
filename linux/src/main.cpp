@@ -6,6 +6,7 @@
 #include <QStyle>
 #include <QWindow>
 #include <QTimer>
+#include <QQmlError>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 
@@ -14,8 +15,12 @@ int main(int argc, char *argv[]) {
     QApplication::setApplicationName(QStringLiteral("GoreeCloud Notify"));
     QApplication::setOrganizationName(QStringLiteral("GoreeCloud"));
 
+    const bool smoke = app.arguments().contains(QStringLiteral("--smoke-test"));
+    bool qmlWarning = false;
     NotifyClient client;
     QQmlApplicationEngine engine;
+    if (smoke) QObject::connect(&engine, &QQmlApplicationEngine::warnings, &app,
+        [&](const QList<QQmlError> &) { qmlWarning = true; });
     engine.rootContext()->setContextProperty(QStringLiteral("notify"), &client);
     const bool trayAvailable = QSystemTrayIcon::isSystemTrayAvailable();
     engine.rootContext()->setContextProperty(QStringLiteral("trayAvailable"), trayAvailable);
@@ -51,5 +56,8 @@ int main(int argc, char *argv[]) {
         }
     });
     if (trayAvailable) trayCheck.start();
+    if (smoke) QTimer::singleShot(1200, &app, [&]() {
+        app.exit(qmlWarning || !window->isVisible() || client.publishing() ? 2 : 0);
+    });
     return app.exec();
 }

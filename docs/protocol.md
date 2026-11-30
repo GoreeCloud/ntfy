@@ -20,3 +20,8 @@ The pinned ntfy 2.38.3 loopback-only fixture exercises anonymous/cross-topic den
 Android uses a user-started special-use foreground service with an ongoing generic notification and disconnect action. The service is non-exported, not sticky, does not auto-start on boot, and receives configuration only through process memory. It owns the stream exclusively in background mode. No disk persistence, wake lock, or battery exemption. Android notification permission is mandatory for the mode; OS power management and process death can interrupt delivery. The special-use declaration is a development choice pending distribution review.
 
 Linux optionally hides a connected window into the native desktop tray, with open and disconnect/quit actions. If the desktop does not support the tray, background mode is unavailable. Loss of the tray terminates a hidden session. Both modes default off and do not guarantee delivery.
+
+
+Background permission revocation: Android checks notification visibility while the foreground service is active and stops if notifications or its ongoing channel are disabled. This is a bounded polling safeguard, not a guarantee of instantaneous revocation.
+
+Linux CI runs the real Qt Quick executable offscreen for a short startup smoke test, checks that a window loaded without QML warnings, and exits without connecting. This does not qualify the host desktop system tray, Wayland/X11 behavior, D-Bus delivery, or native HTTPS traffic.
