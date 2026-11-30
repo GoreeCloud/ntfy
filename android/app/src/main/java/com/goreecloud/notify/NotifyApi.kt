@@ -12,8 +12,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import java.io.InputStream
 import java.io.BufferedInputStream
-import java.net.URL
-import java.net.URIEncoder
+import java.net.URLEncoder
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
