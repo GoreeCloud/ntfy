@@ -7,6 +7,8 @@
 #include <QStyle>
 #include <QWindow>
 #include <QTimer>
+#include <QThread>
+#include <QDebug>
 #include <QQmlError>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
@@ -17,11 +19,22 @@ int main(int argc, char *argv[]) {
     QApplication::setOrganizationName(QStringLiteral("GoreeCloud"));
 
     const bool smoke = app.arguments().contains(QStringLiteral("--smoke-test"));
+    const bool traySmoke = app.arguments().contains(QStringLiteral("--tray-smoke-test"));
+    const bool trayLossSmoke = app.arguments().contains(QStringLiteral("--tray-loss-smoke-test"));
+    const bool trayTest = traySmoke || trayLossSmoke;
+    if (trayTest && qEnvironmentVariable("NOTIFY_ISOLATED_TRAY_FIXTURE") != "1") return 9;
+    if (trayTest) {
+        for (int i = 0; i < 50 && !QSystemTrayIcon::isSystemTrayAvailable(); ++i) {
+            QCoreApplication::processEvents();
+            QThread::msleep(100);
+        }
+        if (!QSystemTrayIcon::isSystemTrayAvailable()) return 10;
+    }
     bool qmlWarning = false;
     NotifyClient client;
     ProfileStore profiles;
     QQmlApplicationEngine engine;
-    if (smoke) QObject::connect(&engine, &QQmlApplicationEngine::warnings, &app,
+    if (smoke || trayTest) QObject::connect(&engine, &QQmlApplicationEngine::warnings, &app,
         [&](const QList<QQmlError> &) { qmlWarning = true; });
     engine.rootContext()->setContextProperty(QStringLiteral("notify"), &client);
     engine.rootContext()->setContextProperty(QStringLiteral("profiles"), &profiles);
@@ -38,7 +51,13 @@ int main(int argc, char *argv[]) {
     tray.setToolTip(QStringLiteral("GoreeCloud Notify"));
     tray.setContextMenu(&menu);
     QObject::connect(open, &QAction::triggered, window, [window]() { window->show(); window->raise(); window->requestActivate(); });
-    QObject::connect(quit, &QAction::triggered, &app, [&]() { client.stop(); client.setApiToken(QString()); app.quit(); });
+    QObject::connect(quit, &QAction::triggered, &app, [&]() {
+        client.stop(); client.setApiToken(QString());
+        if (traySmoke) {
+            if (qmlWarning || !client.apiToken().isEmpty() || !client.messages().isEmpty()) app.exit(11);
+            else { qInfo("PASS tray reopen and disconnect cleanup"); app.quit(); }
+        } else app.quit();
+    });
     QObject::connect(&tray, &QSystemTrayIcon::activated, window, [window](QSystemTrayIcon::ActivationReason reason) {
         if (reason == QSystemTrayIcon::Trigger || reason == QSystemTrayIcon::DoubleClick) {
             window->show(); window->raise(); window->requestActivate();
@@ -55,10 +74,34 @@ int main(int argc, char *argv[]) {
     trayCheck.setInterval(2000);
     QObject::connect(&trayCheck, &QTimer::timeout, &app, [&]() {
         if (!window->isVisible() && !QSystemTrayIcon::isSystemTrayAvailable()) {
-            client.stop(); client.setApiToken(QString()); app.quit();
+            client.stop(); client.setApiToken(QString());
+            if (trayLossSmoke) {
+                if (qmlWarning || !client.apiToken().isEmpty() || !client.messages().isEmpty()) app.exit(12);
+                else { qInfo("PASS tray loss disconnect cleanup"); app.quit(); }
+            } else app.quit();
         }
     });
     if (trayAvailable) trayCheck.start();
+    if (trayTest) {
+        // Synthetic UI state only. Never call refresh(), use a real profile, or connect to a server.
+        QTimer::singleShot(600, &app, [&]() {
+            client.setApiToken(QStringLiteral("synthetic-tray-only"));
+            window->setProperty("connected", true);
+            window->setProperty("keepInTray", true);
+            window->close();
+            if (window->isVisible() || !tray.isVisible() || app.quitOnLastWindowClosed() || qmlWarning) {
+                app.exit(13); return;
+            }
+            qInfo("PASS tray close hides window");
+            if (trayLossSmoke) { qInfo("TRAY_FIXTURE_READY"); return; }
+            open->trigger();
+            if (!window->isVisible() || tray.isVisible() || !app.quitOnLastWindowClosed()) {
+                app.exit(14); return;
+            }
+            quit->trigger();
+        });
+        QTimer::singleShot(15000, &app, [&]() { app.exit(15); });
+    }
     if (smoke) {
         const QVariantList sample{QVariantMap{{"title", "Garden"}, {"body", "Water"}, {"priority", 2}},
             QVariantMap{{"title", "Backup"}, {"body", "GARDEN"}, {"priority", 5}}};
