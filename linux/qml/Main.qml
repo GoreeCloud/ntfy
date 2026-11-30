@@ -15,13 +15,21 @@ ApplicationWindow {
 
     property bool compact: width < 820
     property bool connected: false
+    property bool keepInTray: false
+
+    onClosing: function(close) {
+        if (keepInTray && trayAvailable && connected) {
+            close.accepted = false
+            hide()
+        }
+    }
 
     Connections {
         target: notify
         function onPublishSucceeded() { noticeTitle.clear(); noticeBody.clear() }
     }
     onVisibleChanged: {
-        if (!visible && connected) {
+        if (!visible && connected && !(keepInTray && trayAvailable)) {
             connected = false
             notify.stop()
             notify.apiToken = ""
@@ -125,6 +133,14 @@ ApplicationWindow {
                         onToggled: notify.desktopAlertsEnabled = checked
                     }
                     Item { Layout.fillWidth: true }
+                }
+                Switch {
+                    text: "Keep receiving in system tray when closed"
+                    visible: trayAvailable
+                    checked: root.keepInTray
+                    enabled: !root.connected
+                    onToggled: root.keepInTray = checked
+                    Accessible.name: "Enable session-only tray subscription"
                 }
                 Label {
                     text: "Optional while this app is running · no message content in OS notifications"
