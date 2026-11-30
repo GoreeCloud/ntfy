@@ -28,7 +28,7 @@ class ProfileQualification : Instrumentation() {
         }
         if (context.packageName != "com.goreecloud.notify.preview" &&
             !(context.packageName == "com.goreecloud.notify.qualification" &&
-                mode in setOf("trusted", "trusted-basic", "untrusted", "wrong-host", "background"))) {
+                (mode == null || mode in setOf("trusted", "trusted-basic", "untrusted", "wrong-host", "background")))) {
             result.putString("stream", "REFUSED: qualification requires Preview package")
             finish(Activity.RESULT_CANCELED, result)
             return
@@ -58,6 +58,11 @@ class ProfileQualification : Instrumentation() {
             check(!String(first, Charsets.ISO_8859_1).contains("example.invalid"))
             val loaded = ProfileStore(context, slot).load()
             check(loaded.server == "https://notify.example.invalid" && loaded.token == value.token && loaded.topics == "alpha,beta")
+            val basic = NotifyApi.basicCredential("fixture", "synthetic profile password")
+            store.save(ConnectionProfile(value.server, basic, value.topics))
+            val basicLoaded = store.load()
+            check(NotifyApi.basicParts(basicLoaded.token) == ("fixture" to "synthetic profile password"))
+            check(!String(file.readBytes(), Charsets.ISO_8859_1).contains(basic))
             store.save(value)
             val second = file.readBytes()
             check(!first.contentEquals(second))

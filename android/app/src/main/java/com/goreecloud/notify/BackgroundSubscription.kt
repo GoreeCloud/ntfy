@@ -159,7 +159,7 @@ class BackgroundSubscription : Service() {
                 if (event.disconnected) online.remove(event.topic)
                 if (event.blocked) blocked.add(event.topic)
                 val status = "Background: ${online.size}/$count topics live" +
-                    (if (blocked.isNotEmpty()) " · ${blocked.size} rejected; disconnect to change settings" else "") +
+                    (if (blocked.isNotEmpty()) " · ${blocked.size} rejected; check credentials and topic access" else "") +
                     (if (online.size + blocked.size < count) " · connecting/retrying" else "") +
                     (if (truncated.isNotEmpty()) " · older history truncated" else "")
                 BackgroundSession.update(status)

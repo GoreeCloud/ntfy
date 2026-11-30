@@ -172,7 +172,7 @@ void NotifyClient::updateStreamStatus() {
         truncated = truncated || state->truncated;
     }
     setStatus(QStringLiteral("%1/%2 topics live").arg(online).arg(m_streams.size()) +
-        (blocked ? QStringLiteral(" · %1 rejected; disconnect to change settings").arg(blocked) : QString()) +
+        (blocked ? QStringLiteral(" · %1 rejected; check credentials and topic access").arg(blocked) : QString()) +
         (online + blocked < m_streams.size() ? QStringLiteral(" · connecting/retrying") : QString()) +
         (truncated ? QStringLiteral(" · older history truncated") : QString()));
 }

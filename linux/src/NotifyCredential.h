@@ -8,7 +8,7 @@
 // a space and therefore cannot collide with a previously valid bearer token.
 namespace NotifyCredential {
 inline QString basic(const QString &user, const QString &password) {
-    if (!QRegularExpression(QStringLiteral("^[!-~]{1,128}$")).match(user).hasMatch()
+    if (user.isEmpty() || user.size() > 128 || user.contains(QRegularExpression(QStringLiteral("[^!-~]")))
         || user.contains(':') || password.isEmpty() || password.toUtf8().size() > 256)
         return {};
     for (const auto ch : password) if (ch.unicode() < 32 || (ch.unicode() >= 127 && ch.unicode() <= 159)) return {};
