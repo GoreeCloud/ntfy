@@ -56,3 +56,10 @@ if(NOTIFY_NATIVE_TESTS)
     target_include_directories(notify-native-tls-fixture PRIVATE src)
     target_link_libraries(notify-native-tls-fixture PRIVATE Qt6::Network Qt6::DBus)
 endif()
+
+if(NOTIFY_NATIVE_TESTS)
+    qt_add_executable(notify-keyring-fixture
+        tests/KeyringFixture.cpp src/ProfileStore.cpp src/ProfileStore.h)
+    target_include_directories(notify-keyring-fixture PRIVATE src)
+    target_link_libraries(notify-keyring-fixture PRIVATE Qt6::Core Qt6::Concurrent PkgConfig::SECRET)
+endif()
