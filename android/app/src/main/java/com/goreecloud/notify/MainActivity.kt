@@ -26,6 +26,8 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.goreecloud.ui.material3.GoreeCloudExpressiveTheme
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.collect
@@ -61,6 +63,9 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun NotifyScreen(onNewMessage: () -> Unit) {
     val context = LocalContext.current
+    val profileStore = remember(context.applicationContext) { ProfileStore(context.applicationContext) }
+    var profileBusy by remember { mutableStateOf(false) }
+    var profileAction by remember { mutableStateOf("") }
     val background by BackgroundSession.state.collectAsState()
     var server by remember { mutableStateOf(BackgroundSession.config?.server ?: "") }
     var token by remember { mutableStateOf(BackgroundSession.config?.token ?: "") }
@@ -163,23 +168,23 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
         ) {
             Text("Connection", style = MaterialTheme.typography.titleLarge)
             OutlinedTextField(
-                value = server, onValueChange = { server = it }, enabled = !connected,
+                value = server, onValueChange = { server = it }, enabled = !connected && !profileBusy,
                 label = { Text("HTTPS server URL") },
                 placeholder = { Text("https://notify.example.com") },
                 modifier = Modifier.fillMaxWidth(), singleLine = true
             )
             OutlinedTextField(
-                value = token, onValueChange = { token = it }, enabled = !connected,
+                value = token, onValueChange = { token = it }, enabled = !connected && !profileBusy,
                 label = { Text("API token (memory only)") },
                 visualTransformation = PasswordVisualTransformation(),
                 modifier = Modifier.fillMaxWidth(), singleLine = true
             )
             OutlinedTextField(
-                value = topic, onValueChange = { topic = it.take(600) }, enabled = !connected,
+                value = topic, onValueChange = { topic = it.take(600) }, enabled = !connected && !profileBusy,
                 label = { Text("Topics (comma-separated, up to 8)") },
                 modifier = Modifier.fillMaxWidth(), singleLine = true
             )
-            Button(enabled = !sending && (connected || valid), onClick = {
+            Button(enabled = !profileBusy && !sending && (connected || valid), onClick = {
                 if (connected) {
                     connected = false
                     if (backgroundEnabled) BackgroundSession.stop(context)
@@ -189,6 +194,48 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
                     status = if (connected) "Starting background subscription" else "Background start blocked · enable notification permission"
                 } else { connected = true; status = "Connecting…" }
             }) { Text(if (connected) "Disconnect" else "Connect") }
+            Text("Optional encrypted connection profile", style = MaterialTheme.typography.titleMedium)
+            Text("Nothing is saved unless you choose Save. The profile includes server, access token and topics; it is encrypted with the Android Keystore. Loading never connects automatically. Forget removes the local profile, not the server token.",
+                style = MaterialTheme.typography.bodySmall)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(enabled = !connected && !profileBusy && valid, onClick = { profileAction = "save" }) { Text("Save") }
+                OutlinedButton(enabled = !connected && !profileBusy, onClick = { profileAction = "load" }) { Text("Load") }
+                OutlinedButton(enabled = !connected && !profileBusy, onClick = { profileAction = "forget" }) { Text("Forget") }
+            }
+            if (profileAction.isNotEmpty()) {
+                val action = profileAction
+                AlertDialog(onDismissRequest = { profileAction = "" },
+                    title = { Text(when (action) { "save" -> "Save encrypted profile?"; "load" -> "Load saved profile?"; else -> "Forget saved profile?" }) },
+                    text = { Text(when (action) {
+                        "save" -> "Replace any existing local encrypted profile with these connection fields."
+                        "load" -> "Replace the current connection fields without connecting."
+                        else -> "Delete the saved encrypted profile and its key. This does not revoke your server token."
+                    }) },
+                    confirmButton = { TextButton(onClick = {
+                        profileAction = ""
+                        profileBusy = true
+                        val candidate = ConnectionProfile(server, token, topic)
+                        scope.launch {
+                            try {
+                                when (action) {
+                                    "save" -> { withContext(Dispatchers.IO) { profileStore.save(candidate) }; status = "Encrypted profile saved" }
+                                    "load" -> {
+                                        val saved = withContext(Dispatchers.IO) { profileStore.load() }
+                                        server = saved.server; token = saved.token; topic = saved.topics
+                                        status = "Profile loaded · connect manually"
+                                    }
+                                    "forget" -> {
+                                        withContext(Dispatchers.IO) { profileStore.forget() }
+                                        token = ""; status = "Saved profile forgotten"
+                                    }
+                                }
+                            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                            catch (_: Exception) { status = "Profile operation failed · no plaintext fallback" }
+                            finally { profileBusy = false }
+                        }
+                    }) { Text("Confirm") } },
+                    dismissButton = { TextButton(onClick = { profileAction = "" }) { Text("Cancel") } })
+            }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text("Generic OS alerts (this session only)")
                 Switch(

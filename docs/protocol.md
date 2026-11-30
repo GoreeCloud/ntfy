@@ -31,3 +31,7 @@ Multi-topic admission: 1–8 unique ASCII topic names, each 1–64 characters, c
 ## Native Linux TLS qualification
 
 The CI-only C++ harness links the actual NotifyClient and uses a synthetic loopback HTTPS fixture with an ephemeral certificate. It checks rejection of untrusted and wrong-host certificates, manual redirect refusal, independent reconnect cursors, duplicates and wrong-topic frames, HTTP 403 isolation, and explicit publish during concurrent streams. The trusted fixture CA is scoped to the test process, not the installed client or OS. The harness is not installed. This is not production-server, Android TLS, or physical desktop acceptance.
+
+## Optional Android encrypted connection profile
+
+Default mode remains session-memory only. Explicit confirmed save stores one bounded connection profile (server origin, token, topic names) in Android no-backup storage using AES-256-GCM and an AndroidKeyStore-generated non-exported key. Ciphertext version, random IV and authenticated context are validated; corrupt or missing keys fail closed. Load is explicit, never connects automatically. Forget destroys the key and removes the local encrypted file; it does not revoke the server token. No history, drafts, alert preferences, logs, plaintext fallback, or cloud synchronization. Hardware backing and user-authentication binding are not assumed; device/application compromise can still expose decrypted values. Local recovery and actual device keystore testing remain separate acceptance gates.
