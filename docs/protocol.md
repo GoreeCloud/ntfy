@@ -4,7 +4,7 @@
 - POST /: JSON with topic, title, message, priority; HTTP 200 indicates acceptance.
 - Authorization: Bearer access token. HTTPS only, no redirects; no credentials in URLs. Bounded history reads, no automatic attachments/actions, no persistent message history. Explicit connect/disconnect.
 - Reference: https://docs.ntfy.sh/subscribe/api/ and https://docs.ntfy.sh/publish/.
-- Android streams while STARTED; Linux while visible. Generic alerts exclude messages timestamped before or at session start; server clock skew can affect this heuristic. Replay truncation is surfaced when the server reports it. No background delivery, multiple topics, account sync, or guaranteed delivery. Cached replay can miss messages beyond retention.
+- Default mode: Android streams while STARTED; Linux while visible. Generic alerts exclude messages timestamped before or at session start; server clock skew can affect this heuristic. Replay truncation is surfaced when the server reports it. Background mode is opt-in; no guaranteed background delivery, multiple topics, account sync, or guaranteed delivery. Cached replay can miss messages beyond retention.
 - GoreeShield: consent and generic previews. Wardveil: TLS and bounded parsing. Mesh: direct ntfy API. Identity: ntfy ACL/token authorization only; GoreeCloud SSO pending. GoreeCloud UI: retained source-level token snapshots; visual and device acceptance pending.
 - Prior source: local preserved worktrees dated 2026-11-25, no ntfy code import. GoreeCloud UI MIT source snapshot retained; Qt, Kotlin, AndroidX, Gradle have independent upstream licensing obligations.
 
@@ -13,3 +13,10 @@
 Publish submits one request at a time. The composer is locked during submission, cleared only on HTTP 200, and preserved on an unconfirmed result. A timeout does not prove the server rejected the request; check the inbox before retrying. No automatic publish retries.
 
 The pinned ntfy 2.38.3 loopback-only fixture exercises anonymous/cross-topic denial, authenticated JSON publishing, cached replay and live NDJSON delivery. It uses generated temporary credentials and removes its container. It checks the protocol rather than native TLS, device UI, or production deployment. Run after pulling the exact image with `python3 tests/ntfy_protocol_fixture.py`.
+
+
+## Explicit background session
+
+Android uses a user-started special-use foreground service with an ongoing generic notification and disconnect action. The service is non-exported, not sticky, does not auto-start on boot, and receives configuration only through process memory. It owns the stream exclusively in background mode. No disk persistence, wake lock, or battery exemption. Android notification permission is mandatory for the mode; OS power management and process death can interrupt delivery. The special-use declaration is a development choice pending distribution review.
+
+Linux optionally hides a connected window into the native desktop tray, with open and disconnect/quit actions. If the desktop does not support the tray, background mode is unavailable. Loss of the tray terminates a hidden session. Both modes default off and do not guarantee delivery.

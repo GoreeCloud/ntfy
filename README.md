@@ -6,13 +6,13 @@ Native Android and Linux clients for a user-managed [ntfy](https://ntfy.sh/) ser
 - Linux: Qt Quick 6.12 and D-Bus desktop notifications.
 - Connect explicitly to an HTTPS origin using a scoped ntfy access token, select one topic, receive a live JSON stream with initial ten-minute replay and reconnect cursor (up to 50 displayed), and publish text with a title and priority.
 - Opt-in generic OS alerts while the application is active. Tokens and inbox are session-memory only; no telemetry, Firebase, third-party relay, or automatic URL/action execution.
-- Both clients use ntfy JSON streaming and JSON publish, not a separate GoreeCloud server. Reconnect retries are capped at 30 seconds; cached replay depends on server retention. No background push. CI preserves a debug APK and Linux install tree with checksums; Linux needs a compatible Qt runtime.
+- Both clients use ntfy JSON streaming and JSON publish, not a separate GoreeCloud server. Reconnect retries are capped at 30 seconds; cached replay depends on server retention. Optional session-only Android foreground service and Linux system tray reception, off by default; no guaranteed background delivery or restart after process death. CI preserves a debug APK and Linux install tree with checksums; Linux needs a compatible Qt runtime.
 
 ## Build
 
 Android: full JDK 17+, Android SDK 36. Run `cd android && ./gradlew :app:assembleDebug`. Debug APK only; release signing and hardware acceptance pending.
 
-Linux: Qt 6.12.0 Quick, QuickControls2, Network and DBus, CMake 3.26+, C++17. Run `cmake -S linux -B build/linux && cmake --build build/linux`. Launch `build/linux/goreecloud-notify`.
+Linux: Qt 6.12.0 Quick, QuickControls2, Network, DBus and Widgets, CMake 3.26+, C++17. Run `cmake -S linux -B build/linux && cmake --build build/linux`. Launch `build/linux/goreecloud-notify`.
 
 Use a private HTTPS ntfy instance with topic ACLs and least-privilege access tokens. No server is preselected or contacted without explicit input. Do not rely on this preview for urgent or emergency delivery.
 

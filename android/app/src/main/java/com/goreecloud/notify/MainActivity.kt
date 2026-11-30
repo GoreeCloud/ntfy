@@ -17,6 +17,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -59,18 +60,21 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun NotifyScreen(onNewMessage: () -> Unit) {
-    var server by remember { mutableStateOf("") }
-    var token by remember { mutableStateOf("") }
-    var topic by remember { mutableStateOf("general") }
+    val context = LocalContext.current
+    val background by BackgroundSession.state.collectAsState()
+    var server by remember { mutableStateOf(BackgroundSession.config?.server ?: "") }
+    var token by remember { mutableStateOf(BackgroundSession.config?.token ?: "") }
+    var topic by remember { mutableStateOf(BackgroundSession.config?.topic ?: "general") }
     var title by remember { mutableStateOf("") }
     var body by remember { mutableStateOf("") }
     var priority by remember { mutableIntStateOf(3) }
     var status by remember { mutableStateOf("Connect to your private notification server") }
     var messages by remember { mutableStateOf<List<Notice>>(emptyList()) }
     var sending by remember { mutableStateOf(false) }
-    var connected by remember { mutableStateOf(false) }
+    var connected by remember { mutableStateOf(BackgroundSession.config != null) }
+    var backgroundEnabled by remember { mutableStateOf(BackgroundSession.config != null) }
     // App-session-only GoreeShield consent, independent of OS permission.
-    var alertsEnabled by remember { mutableStateOf(false) }
+    var alertsEnabled by remember { mutableStateOf(BackgroundSession.config?.alerts ?: false) }
     val scope = rememberCoroutineScope()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -84,7 +88,21 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
 
     // Live subscription while STARTED. Keep only bounded session memory.
     val foregroundAlerts by rememberUpdatedState(alertsEnabled)
-    LaunchedEffect(server, token, topic, ready, lifecycle) {
+    LaunchedEffect(background, backgroundEnabled) {
+        if (backgroundEnabled && connected) {
+            if (!background.active) {
+                connected = false
+                token = ""
+                messages = emptyList()
+                status = "Background subscription stopped"
+            } else {
+                messages = background.messages
+                status = background.status
+            }
+        }
+    }
+    LaunchedEffect(server, token, topic, ready, lifecycle, backgroundEnabled) {
+        if (backgroundEnabled) return@LaunchedEffect
         messages = emptyList()
         if (!ready) return@LaunchedEffect
         val seen = LinkedHashSet<String>()
@@ -161,21 +179,35 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
                 modifier = Modifier.fillMaxWidth(), singleLine = true
             )
             Button(enabled = !sending && (connected || valid), onClick = {
-                if (connected) { connected = false; token = ""; messages = emptyList(); status = "Disconnected" }
-                else { connected = true; status = "Connecting…" }
+                if (connected) {
+                    connected = false
+                    if (backgroundEnabled) BackgroundSession.stop(context)
+                    token = ""; messages = emptyList(); status = "Disconnected"
+                } else if (backgroundEnabled) {
+                    connected = BackgroundSession.start(context, BackgroundSession.Config(server, token, topic, alertsEnabled))
+                    status = if (connected) "Starting background subscription" else "Background start blocked · enable notification permission"
+                } else { connected = true; status = "Connecting…" }
             }) { Text(if (connected) "Disconnect" else "Connect") }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("Generic foreground alerts (this session only)")
+                Text("Generic OS alerts (this session only)")
                 Switch(
                     checked = alertsEnabled,
-                    onCheckedChange = { alertsEnabled = it }
+                    onCheckedChange = { alertsEnabled = it }, enabled = !connected || !backgroundEnabled
                 )
             }
             Text(
-                "Off by default. Only while this app is in the foreground; no topic, title, " +
+                "Off by default. No topic, title, " +
                     "message or token appears in OS notifications.",
                 style = MaterialTheme.typography.bodySmall
             )
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("Keep receiving in background", Modifier.weight(1f))
+                Switch(checked = backgroundEnabled, enabled = !connected,
+                    onCheckedChange = { backgroundEnabled = it })
+            }
+            Text("Optional session-only service. Requires visible Android notification permission; " +
+                "stop via Disconnect in the app or ongoing notification. No restart after reboot or process death.",
+                style = MaterialTheme.typography.bodySmall)
             OutlinedButton(onClick = {
                 if (Build.VERSION.SDK_INT >= 33) {
                     permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
