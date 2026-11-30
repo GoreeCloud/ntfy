@@ -52,13 +52,15 @@ def main():
         docker("exec", "-e", "NTFY_PASSWORD=" + secrets.token_urlsafe(32),
                name, "ntfy", "user", "add", "fixture")
         docker("exec", name, "ntfy", "access", "fixture", "qualification", "rw")
+        docker("exec", name, "ntfy", "access", "fixture", "secondary", "rw")
         match = re.search(r"tk_[A-Za-z0-9]+",
                           docker("exec", name, "ntfy", "token", "add", "--expires=5m", "fixture"))
         if not match:
             raise RuntimeError("fixture token format unexpected")
         token = match.group()
         for path, auth in [("/qualification/json?poll=1", None),
-                           ("/unauthorized/json?poll=1", token)]:
+                           ("/unauthorized/json?poll=1", token),
+                           ("/qualification,unauthorized/json?poll=1", token)]:
             try:
                 with request(path, auth):
                     raise AssertionError("unexpected permission")
@@ -84,6 +86,20 @@ def main():
             records = [json.loads(line) for line in response if line.strip()]
             assert [x["id"] for x in records if x.get("event") == "message"] == [second["id"]]
         print("PASS cursor replay")
+        with request("/qualification,secondary/json?since=" + second["id"], token) as stream:
+            assert json.loads(stream.readline())["event"] == "open"
+            with request("/", token, {"topic": "secondary", "message": "third"}) as response:
+                third = json.load(response)
+            live = json.loads(stream.readline())
+            assert live["id"] == third["id"] and live["topic"] == "secondary"
+            with request("/", token, {"topic": "qualification", "message": "fourth"}) as response:
+                fourth = json.load(response)
+            live = json.loads(stream.readline())
+            assert live["id"] == fourth["id"] and live["topic"] == "qualification"
+        with request("/qualification,secondary/json?poll=1&since=" + third["id"], token) as response:
+            messages = [json.loads(line) for line in response if line.strip()]
+            assert [x["id"] for x in messages if x.get("event") == "message"] == [fourth["id"]]
+        print("PASS combined-topic live delivery and cross-topic cursor replay")
     except subprocess.CalledProcessError:
         # Never print command arguments or output: synthetic secrets may appear.
         raise RuntimeError("fixture container operation failed") from None

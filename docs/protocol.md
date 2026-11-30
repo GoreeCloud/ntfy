@@ -1,10 +1,10 @@
 # ntfy protocol and privacy boundaries
 
-- GET /TOPIC/json?since=10m initially, then since=<last message ID>: bounded 64 KiB newline-delimited JSON frames, accept only matching message events, deduplicate a bounded set of 2048 IDs, display at most 50. Reconnect with 1–30s backoff, 90s read/idle timeout.
+- GET /TOPIC[,TOPIC]/json?since=10m initially, then since=<last message ID>: bounded 64 KiB newline-delimited JSON frames, accept only matching message events, deduplicate a bounded set of 2048 IDs, display at most 50. Reconnect with 1–30s backoff, 90s read/idle timeout.
 - POST /: JSON with topic, title, message, priority; HTTP 200 indicates acceptance.
 - Authorization: Bearer access token. HTTPS only, no redirects; no credentials in URLs. Bounded history reads, no automatic attachments/actions, no persistent message history. Explicit connect/disconnect.
 - Reference: https://docs.ntfy.sh/subscribe/api/ and https://docs.ntfy.sh/publish/.
-- Default mode: Android streams while STARTED; Linux while visible. Generic alerts exclude messages timestamped before or at session start; server clock skew can affect this heuristic. Replay truncation is surfaced when the server reports it. Background mode is opt-in; no guaranteed background delivery, multiple topics, account sync, or guaranteed delivery. Cached replay can miss messages beyond retention.
+- Default mode: Android streams while STARTED; Linux while visible. Generic alerts exclude messages timestamped before or at session start; server clock skew can affect this heuristic. Replay truncation is surfaced when the server reports it. Background mode is opt-in; no guaranteed background delivery or account sync. Cached replay can miss messages beyond retention.
 - GoreeShield: consent and generic previews. Wardveil: TLS and bounded parsing. Mesh: direct ntfy API. Identity: ntfy ACL/token authorization only; GoreeCloud SSO pending. GoreeCloud UI: retained source-level token snapshots; visual and device acceptance pending.
 - Prior source: local preserved worktrees dated 2026-11-25, no ntfy code import. GoreeCloud UI MIT source snapshot retained; Qt, Kotlin, AndroidX, Gradle have independent upstream licensing obligations.
 
@@ -25,3 +25,5 @@ Linux optionally hides a connected window into the native desktop tray, with ope
 Background permission revocation: Android checks notification visibility while the foreground service is active and stops if notifications or its ongoing channel are disabled. This is a bounded polling safeguard, not a guarantee of instantaneous revocation.
 
 Linux CI runs the real Qt Quick executable offscreen for a short startup smoke test, checks that a window loaded without QML warnings, and exits without connecting. This does not qualify the host desktop system tray, Wayland/X11 behavior, D-Bus delivery, or native HTTPS traffic.
+
+Multi-topic admission: 1–8 unique ASCII topic names, each 1–64 characters, comma-separated; reject wildcards and path/query separators. Combined stream only admits configured topics; publish requires explicit single subscribed topic selection. One global cursor and bounded inbox, with all-or-nothing server ACL admission. The isolated fixture exercises cross-topic denial and replay.

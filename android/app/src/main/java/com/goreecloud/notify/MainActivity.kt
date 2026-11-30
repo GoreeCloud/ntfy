@@ -65,6 +65,9 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
     var server by remember { mutableStateOf(BackgroundSession.config?.server ?: "") }
     var token by remember { mutableStateOf(BackgroundSession.config?.token ?: "") }
     var topic by remember { mutableStateOf(BackgroundSession.config?.topic ?: "general") }
+    val subscribed = remember(topic) { runCatching { NotifyApi.topics(topic) }.getOrDefault(emptyList()) }
+    var publishTopic by remember(topic) { mutableStateOf("") }
+    var filterTopic by remember(topic) { mutableStateOf("") }
     var title by remember { mutableStateOf("") }
     var body by remember { mutableStateOf("") }
     var priority by remember { mutableIntStateOf(3) }
@@ -72,7 +75,7 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
     var messages by remember { mutableStateOf<List<Notice>>(emptyList()) }
     var search by remember { mutableStateOf("") }
     var minimumPriority by remember { mutableIntStateOf(1) }
-    val filtered = remember(messages, search, minimumPriority) { InboxFilter.apply(messages, search, minimumPriority) }
+    val filtered = remember(messages, search, minimumPriority, filterTopic) { InboxFilter.apply(messages, search, minimumPriority).filter { filterTopic.isEmpty() || it.topic == filterTopic } }
     var sending by remember { mutableStateOf(false) }
     var connected by remember { mutableStateOf(BackgroundSession.config != null) }
     var backgroundEnabled by remember { mutableStateOf(BackgroundSession.config != null) }
@@ -86,7 +89,7 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
         status = if (granted) "Notification permission enabled" else "In-app notifications only"
     }
     val valid = server.startsWith("https://") &&
-        token.isNotBlank() && Regex("^[A-Za-z0-9_-]{1,64}$").matches(topic)
+        token.isNotBlank() && subscribed.isNotEmpty()
     val ready = connected && valid
 
     // Live subscription while STARTED. Keep only bounded session memory.
@@ -96,7 +99,7 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
             if (!background.active) {
                 connected = false
                 token = ""
-                search = ""; minimumPriority = 1
+                search = ""; minimumPriority = 1; filterTopic = ""; publishTopic = ""
                 messages = emptyList()
                 status = "Background subscription stopped"
             } else {
@@ -178,15 +181,15 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
                 modifier = Modifier.fillMaxWidth(), singleLine = true
             )
             OutlinedTextField(
-                value = topic, onValueChange = { topic = it }, enabled = !connected,
-                label = { Text("Topic") },
+                value = topic, onValueChange = { topic = it.take(600) }, enabled = !connected,
+                label = { Text("Topics (comma-separated, up to 8)") },
                 modifier = Modifier.fillMaxWidth(), singleLine = true
             )
             Button(enabled = !sending && (connected || valid), onClick = {
                 if (connected) {
                     connected = false
                     if (backgroundEnabled) BackgroundSession.stop(context)
-                    token = ""; messages = emptyList(); search = ""; minimumPriority = 1; status = "Disconnected"
+                    token = ""; messages = emptyList(); search = ""; minimumPriority = 1; filterTopic = ""; publishTopic = ""; status = "Disconnected"
                 } else if (backgroundEnabled) {
                     connected = BackgroundSession.start(context, BackgroundSession.Config(server, token, topic, alertsEnabled))
                     status = if (connected) "Starting background subscription" else "Background start blocked · enable notification permission"
@@ -220,6 +223,7 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
 
             HorizontalDivider()
             Text("Publish", style = MaterialTheme.typography.titleLarge)
+            TopicSelector("Publish to", subscribed, publishTopic, !sending && ready, false) { publishTopic = it }
             OutlinedTextField(
                 value = title, onValueChange = { title = it.take(160) }, enabled = !sending,
                 label = { Text("Title (optional)") }, modifier = Modifier.fillMaxWidth()
@@ -232,13 +236,13 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
             Slider(value = priority.toFloat(), onValueChange = { priority = it.toInt() },
                 valueRange = 1f..5f, steps = 3, enabled = !sending)
             Button(
-                enabled = ready && body.isNotBlank() && !sending,
+                enabled = ready && publishTopic in subscribed && body.isNotBlank() && !sending,
                 modifier = Modifier.fillMaxWidth(),
                 onClick = {
                     sending = true
                     scope.launch {
                         try {
-                            NotifyApi.publish(server, token, topic, title, body, priority)
+                            NotifyApi.publish(server, token, publishTopic, title, body, priority)
                             body = ""; title = ""; status = "Notification published"
                         } catch (e: kotlinx.coroutines.CancellationException) {
                             throw e
@@ -256,10 +260,11 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
             OutlinedTextField(value = search, onValueChange = { search = it.take(160) },
                 label = { Text("Search inbox") }, singleLine = true,
                 modifier = Modifier.fillMaxWidth())
+            TopicSelector("Filter topic", subscribed, filterTopic, ready, true) { filterTopic = it }
             Text("Minimum priority: $minimumPriority")
             Slider(value = minimumPriority.toFloat(), onValueChange = { minimumPriority = it.toInt() },
                 valueRange = 1f..5f, steps = 3)
-            OutlinedButton(onClick = { search = ""; minimumPriority = 1 }) { Text("Clear filters") }
+            OutlinedButton(onClick = { search = ""; minimumPriority = 1; filterTopic = ""; publishTopic = "" }) { Text("Clear filters") }
             if (!ready) {
                 Text("Enter your HTTPS ntfy server, access token and topic, then connect.")
             } else if (messages.isEmpty()) {
@@ -270,7 +275,7 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
                 filtered.forEach { notice ->
                     ElevatedCard(Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text("Priority ${notice.priority}", style = MaterialTheme.typography.labelMedium)
+                            Text("#${notice.topic} · Priority ${notice.priority}", style = MaterialTheme.typography.labelMedium)
                             if (notice.title.isNotBlank()) {
                                 Text(notice.title, style = MaterialTheme.typography.titleMedium)
                             }
@@ -279,6 +284,24 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+
+@Composable
+private fun TopicSelector(label: String, topics: List<String>, selected: String, enabled: Boolean,
+                          allAllowed: Boolean, onSelected: (String) -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        OutlinedButton(onClick = { expanded = true }, enabled = enabled && topics.isNotEmpty()) {
+            Text("$label: " + if (selected.isEmpty()) { if (allAllowed) "All topics" else "Choose topic" } else "#$selected")
+        }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            if (allAllowed) DropdownMenuItem(text = { Text("All topics") }, onClick = { onSelected(""); expanded = false })
+            topics.forEach { name ->
+                DropdownMenuItem(text = { Text("#$name") }, onClick = { onSelected(name); expanded = false })
             }
         }
     }

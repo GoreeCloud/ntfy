@@ -19,11 +19,19 @@ data class Notice(
     val title: String,
     val body: String,
     val priority: Int,
-    val createdAt: String
+    val createdAt: String,
+    val topic: String = ""
 )
 
 object NotifyApi {
     private val topicPattern = Regex("^[a-zA-Z0-9_-]{1,64}$")
+    internal fun topics(value: String): List<String> {
+        require(value.length <= 600) { "Too many topic characters" }
+        val names = value.split(',').map { it.trim() }
+        require(names.size in 1..8 && names.all { topicPattern.matches(it) } &&
+            names.distinct().size == names.size) { "Enter 1–8 unique valid topics" }
+        return names
+    }
     private const val MAX_HISTORY_BYTES = 2 * 1024 * 1024
 
     // A bounded response reader avoids memory exhaustion from an endpoint
@@ -54,7 +62,7 @@ object NotifyApi {
         require(token.length in 1..256 && token.all { it.code in 33..126 }) {
             "Enter a private 1-256-character token with no whitespace"
         }
-        require(topicPattern.matches(topic)) { "Topic may only contain letters, numbers, - or _" }
+        if (method == "GET") topics(topic) else require(topicPattern.matches(topic)) { "Invalid publish topic" }
         val base = URL(server.trimEnd('/'))
         require(base.protocol == "https" && base.host.isNotBlank() && base.userInfo == null &&
             (base.path.isEmpty() || base.path == "/") && base.query == null && base.ref == null) {
@@ -92,8 +100,10 @@ object NotifyApi {
     // including when the activity leaves STARTED or the user disconnects.
     fun stream(server: String, token: String, topic: String, since: String) = callbackFlow {
         require(since == "10m" || Regex("^[A-Za-z0-9_-]{1,64}$").matches(since))
-        val connection = connect(server, token, topic,
-            "/$topic/json?since=" + URLEncoder.encode(since, "UTF-8"), "GET")
+        val subscribed = topics(topic)
+        val path = subscribed.joinToString(",")
+        val connection = connect(server, token, path,
+            "/$path/json?since=" + URLEncoder.encode(since, "UTF-8"), "GET")
         connection.readTimeout = 90_000
         val worker = launch(Dispatchers.IO) {
             try {
@@ -104,13 +114,13 @@ object NotifyApi {
                         val line = readFrame(input) ?: break
                         if (line.isBlank()) continue
                         val item = JSONObject(line)
-                        if (item.optString("event") != "message" || item.optString("topic") != topic) continue
+                        if (item.optString("event") != "message" || item.optString("topic") !in subscribed) continue
                         val id = item.optString("id")
                         if (!Regex("^[A-Za-z0-9_-]{1,64}$").matches(id)) continue
                         val time = item.optLong("time", -1)
                         if (time !in 0..253402300799L) continue
                         send(StreamEvent(Notice(id, item.optString("title"), item.optString("message"),
-                            item.optInt("priority", 3).coerceIn(1, 5), java.time.Instant.ofEpochSecond(time).toString())))
+                            item.optInt("priority", 3).coerceIn(1, 5), java.time.Instant.ofEpochSecond(time).toString(), item.optString("topic"))))
                     }
                 }
                 close()
@@ -138,7 +148,8 @@ object NotifyApi {
                         title = item.optString("title"),
                         body = item.optString("message"),
                         priority = item.optInt("priority", 3),
-                        createdAt = java.time.Instant.ofEpochSecond(item.optLong("time")).toString()
+                        createdAt = java.time.Instant.ofEpochSecond(item.optLong("time")).toString(),
+                        topic = item.optString("topic")
                     )
                 }.toList().distinctBy { it.id }.takeLast(50).asReversed()
             } finally {

@@ -98,14 +98,27 @@ void NotifyClient::setStatus(const QString &value) {
     emit statusChanged();
 }
 
+QStringList NotifyClient::topics(const QString &value) const {
+    if (value.size() > 600) return {};
+    QStringList names = value.split(',');
+    static const QRegularExpression re(QStringLiteral("^[A-Za-z0-9_-]{1,64}$"));
+    QSet<QString> seen;
+    if (names.size() > 8) return {};
+    for (auto &name : names) {
+        name = name.trimmed();
+        if (!re.match(name).hasMatch() || seen.contains(name)) return {};
+        seen.insert(name);
+    }
+    return names;
+}
+
 bool NotifyClient::ready() {
     const QUrl url(m_serverUrl);
     const bool secure = url.scheme() == QStringLiteral("https");
-    static const QRegularExpression topicRe(QStringLiteral("^[A-Za-z0-9_-]{1,64}$"));
     if (!url.isValid() || !secure || url.host().isEmpty() ||
         !url.userInfo().isEmpty() || (url.path() != QString() && url.path() != QStringLiteral("/")) ||
         !url.query().isEmpty() || !url.fragment().isEmpty() ||
-        !topicRe.match(m_topic).hasMatch() || m_apiToken.isEmpty() || m_apiToken.size() > 256 || m_apiToken.contains(QRegularExpression(QStringLiteral("[^!-~]")))) {
+        topics(m_topic).isEmpty() || m_apiToken.isEmpty() || m_apiToken.size() > 256 || m_apiToken.contains(QRegularExpression(QStringLiteral("[^!-~]")))) {
         setStatus(QStringLiteral("Use an HTTPS origin, a valid topic and a valid access token"));
         return false;
     }
@@ -131,7 +144,7 @@ void NotifyClient::refresh() {
     m_active = true;
     m_retry.stop();
     if (!m_sessionStart) m_sessionStart = QDateTime::currentSecsSinceEpoch();
-    auto request = makeRequest(QStringLiteral("/") + m_topic + QStringLiteral("/json"));
+    auto request = makeRequest(QStringLiteral("/") + topics(m_topic).join(",") + QStringLiteral("/json"));
     QUrl url = request.url();
     url.setQuery(QStringLiteral("since=") + (m_lastSeenId.isEmpty() ? QStringLiteral("10m") : m_lastSeenId));
     request.setUrl(url);
@@ -168,7 +181,7 @@ void NotifyClient::refresh() {
                         QStringLiteral("Live · older history truncated") : QStringLiteral("Live connection"));
                     continue;
                 }
-                if (event != QStringLiteral("message") || item.value(QStringLiteral("topic")).toString() != m_topic) continue;
+                if (event != QStringLiteral("message") || !topics(m_topic).contains(item.value(QStringLiteral("topic")).toString())) continue;
                 const auto id = item.value(QStringLiteral("id")).toString();
                 static const QRegularExpression idRe(QStringLiteral("^[A-Za-z0-9_-]{1,64}$"));
                 if (!idRe.match(id).hasMatch()) continue;
@@ -181,6 +194,7 @@ void NotifyClient::refresh() {
                 m_seenOrder.enqueue(id);
                 if (m_seenOrder.size() > 2048) m_seen.remove(m_seenOrder.dequeue());
                 m_messages.prepend(QVariantMap{{QStringLiteral("id"), id},
+                    {QStringLiteral("topic"), item.value(QStringLiteral("topic")).toString()},
                     {QStringLiteral("title"), item.value(QStringLiteral("title")).toString()},
                     {QStringLiteral("body"), item.value(QStringLiteral("message")).toString()},
                     {QStringLiteral("priority"), qBound(1, item.value(QStringLiteral("priority")).toInt(3), 5)}});
@@ -204,8 +218,9 @@ void NotifyClient::refresh() {
         reply->deleteLater();
     });
 }
-void NotifyClient::publish(const QString &title, const QString &body, int priority) {
+void NotifyClient::publish(const QString &target, const QString &title, const QString &body, int priority) {
     if (!m_active || publishing() || !ready()) return;
+    if (!topics(m_topic).contains(target)) { setStatus(QStringLiteral("Choose a subscribed publish topic")); return; }
     if (body.trimmed().isEmpty() || body.size() > 4096 || title.size() > 160 ||
         priority < 1 || priority > 5) {
         setStatus(QStringLiteral("Message fields are outside allowed limits"));
@@ -216,7 +231,7 @@ void NotifyClient::publish(const QString &title, const QString &body, int priori
     const auto payload = QJsonDocument(QJsonObject{
         {QStringLiteral("title"), title},
         {QStringLiteral("message"), body},
-        {QStringLiteral("topic"), m_topic},
+        {QStringLiteral("topic"), target},
         {QStringLiteral("priority"), priority}
     }).toJson(QJsonDocument::Compact);
     const quint64 epoch = m_configurationEpoch;
@@ -250,13 +265,14 @@ void NotifyClient::publish(const QString &title, const QString &body, int priori
 }
 
 
-QVariantList NotifyClient::filterMessages(const QString &query, int minimumPriority, const QVariantList &source) const {
+QVariantList NotifyClient::filterMessages(const QString &query, int minimumPriority, const QVariantList &source, const QString &topicFilter) const {
     QVariantList result;
     const auto term = query.trimmed();
     if (minimumPriority < 1 || minimumPriority > 5) return result;
     for (const auto &entry : source) {
         const auto message = entry.toMap();
-        if (message.value(QStringLiteral("priority")).toInt() >= minimumPriority &&
+        if ((topicFilter.isEmpty() || message.value(QStringLiteral("topic")).toString() == topicFilter) &&
+            message.value(QStringLiteral("priority")).toInt() >= minimumPriority &&
             (term.isEmpty() || message.value(QStringLiteral("title")).toString().contains(term, Qt::CaseInsensitive) ||
              message.value(QStringLiteral("body")).toString().contains(term, Qt::CaseInsensitive))) result.append(entry);
     }
