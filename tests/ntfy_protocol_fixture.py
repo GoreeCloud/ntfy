@@ -86,20 +86,27 @@ def main():
             records = [json.loads(line) for line in response if line.strip()]
             assert [x["id"] for x in records if x.get("event") == "message"] == [second["id"]]
         print("PASS cursor replay")
-        with request("/qualification,secondary/json?since=" + second["id"], token) as stream:
-            assert json.loads(stream.readline())["event"] == "open"
+        # Independent subscriptions: one topic's cursor must not advance another.
+        with request("/qualification/json?since=" + second["id"], token) as primary, \
+                request("/secondary/json?since=10m", token) as secondary:
+            assert json.loads(primary.readline())["event"] == "open"
+            assert json.loads(secondary.readline())["event"] == "open"
             with request("/", token, {"topic": "secondary", "message": "third"}) as response:
                 third = json.load(response)
-            live = json.loads(stream.readline())
+            live = json.loads(secondary.readline())
             assert live["id"] == third["id"] and live["topic"] == "secondary"
             with request("/", token, {"topic": "qualification", "message": "fourth"}) as response:
                 fourth = json.load(response)
-            live = json.loads(stream.readline())
+            live = json.loads(primary.readline())
             assert live["id"] == fourth["id"] and live["topic"] == "qualification"
-        with request("/qualification,secondary/json?poll=1&since=" + third["id"], token) as response:
-            messages = [json.loads(line) for line in response if line.strip()]
-            assert [x["id"] for x in messages if x.get("event") == "message"] == [fourth["id"]]
-        print("PASS combined-topic live delivery and cross-topic cursor replay")
+        with request("/", token, {"topic": "secondary", "message": "fifth"}) as response:
+            fifth = json.load(response)
+        for topic, cursor, expected in [("qualification", second["id"], fourth["id"]),
+                                        ("secondary", third["id"], fifth["id"])]:
+            with request("/" + topic + "/json?poll=1&since=" + cursor, token) as response:
+                messages = [json.loads(line) for line in response if line.strip()]
+                assert [x["id"] for x in messages if x.get("event") == "message"] == [expected]
+        print("PASS independent simultaneous topics and isolated replay cursors")
     except subprocess.CalledProcessError:
         # Never print command arguments or output: synthetic secrets may appear.
         raise RuntimeError("fixture container operation failed") from None

@@ -113,36 +113,30 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
         messages = emptyList()
         if (!ready) return@LaunchedEffect
         val seen = LinkedHashSet<String>()
-        var cursor = "10m"
+        val cursors = mutableMapOf<String, String>()
         val sessionStart = java.time.Instant.now().epochSecond
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            var retry = 1000L
-            while (isActive) {
-                try {
-                    NotifyApi.stream(server, token, topic, cursor).collect { event ->
-                        if (event.open) {
-                            status = if (event.truncated) "Connected · older history truncated" else "Live connection"
-                        }
-                        event.notice?.let { notice ->
-                            retry = 1000L
-                            if (seen.add(notice.id)) {
-                                cursor = notice.id
-                                if (seen.size > 2048) seen.remove(seen.first())
-                                messages = (listOf(notice) + messages).take(50)
-                                if (foregroundAlerts && java.time.Instant.parse(notice.createdAt).epochSecond > sessionStart) {
-                                    onNewMessage()
-                                }
-                            }
+            val online = mutableSetOf<String>()
+            val truncated = mutableSetOf<String>()
+            NotifyApi.subscriptions(server, token, topic, cursors).collect { event ->
+                if (event.open) {
+                    online.add(event.topic)
+                    if (event.truncated) truncated.add(event.topic)
+                }
+                if (event.disconnected) online.remove(event.topic)
+                status = "${online.size}/${subscribed.size} topics live" +
+                    (if (online.size < subscribed.size) " · connecting/retrying" else "") +
+                    (if (truncated.isNotEmpty()) " · older history truncated" else "")
+                event.notice?.let { notice ->
+                    if (seen.add(notice.topic + ":" + notice.id)) {
+                        cursors[notice.topic] = notice.id
+                        if (seen.size > 2048) seen.remove(seen.first())
+                        messages = (listOf(notice) + messages).sortedByDescending { it.createdAt }.take(50)
+                        if (foregroundAlerts && java.time.Instant.parse(notice.createdAt).epochSecond > sessionStart) {
+                            onNewMessage()
                         }
                     }
-                } catch (e: kotlinx.coroutines.CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                    // Never put exception contents (URLs, topics, credentials) in the UI.
                 }
-                status = "Disconnected · reconnecting"
-                delay(retry)
-                retry = (retry * 2).coerceAtMost(30_000L)
             }
         }
     }
@@ -264,7 +258,7 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
             Text("Minimum priority: $minimumPriority")
             Slider(value = minimumPriority.toFloat(), onValueChange = { minimumPriority = it.toInt() },
                 valueRange = 1f..5f, steps = 3)
-            OutlinedButton(onClick = { search = ""; minimumPriority = 1; filterTopic = ""; publishTopic = "" }) { Text("Clear filters") }
+            OutlinedButton(onClick = { search = ""; minimumPriority = 1; filterTopic = "" }) { Text("Clear filters") }
             if (!ready) {
                 Text("Enter your HTTPS ntfy server, access token and topic, then connect.")
             } else if (messages.isEmpty()) {

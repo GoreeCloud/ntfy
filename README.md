@@ -4,7 +4,7 @@ Native Android and Linux clients for a user-managed [ntfy](https://ntfy.sh/) ser
 
 - Android: Kotlin and Jetpack Compose, GoreeCloud UI palette adapter.
 - Linux: Qt Quick 6.12 and D-Bus desktop notifications.
-- Connect explicitly to an HTTPS origin using a scoped ntfy access token, select up to eight comma-separated topics, receive a live JSON stream with initial ten-minute replay and reconnect cursor (up to 50 displayed), and publish text with a title and priority to an explicitly selected subscribed topic.
+- Connect explicitly to an HTTPS origin using a scoped ntfy access token, select up to eight comma-separated topics, receive independent live JSON streams with initial ten-minute replay and reconnect cursor (up to 50 displayed), and publish text with a title and priority to an explicitly selected subscribed topic.
 - Opt-in generic OS alerts while the application is active. Tokens and inbox are session-memory only; no telemetry, Firebase, third-party relay, or automatic URL/action execution.
 - Both clients use ntfy JSON streaming and JSON publish, not a separate GoreeCloud server. Reconnect retries are capped at 30 seconds; cached replay depends on server retention. Optional session-only Android foreground service and Linux system tray reception, off by default; no guaranteed background delivery or restart after process death. CI preserves a debug APK and Linux install tree with checksums; Linux needs a compatible Qt runtime.
 
@@ -31,4 +31,4 @@ Both clients offer in-memory case-insensitive title/body search and minimum-prio
 
 For repeated local Preview installs, `tools/sign-preview.sh input.apk output.apk` verifies the input signature and Preview application ID, then uses an owner-only, persistent local test signing identity. It requires a verified JDK, SDK build-tools 36.0.0, OpenSSL and flock. The generated key and password stay outside the repository. Keep the key and password in a separately protected backup before relying on update continuity. Never use this test identity for production or upload it to CI. The helper does not prove the source provenance of arbitrary input APKs; first validate the exact CI run and checksum.
 
-Combined subscriptions use one ntfy stream and one bounded 50-message inbox. Topic filters are local; an unauthorized topic can reject the entire subscription. Reconnect replay depends on server retention. No automatic cross-topic publishing.
+Subscriptions use up to eight independent ntfy streams, per-topic replay cursors, and one bounded 50-message inbox. Topic filters are local; an unauthorized topic retries without stopping other subscriptions. Reconnect replay depends on server retention. No automatic cross-topic publishing.

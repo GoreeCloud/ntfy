@@ -4,6 +4,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import java.io.InputStream
 import java.io.BufferedInputStream
@@ -62,7 +67,7 @@ object NotifyApi {
         require(token.length in 1..256 && token.all { it.code in 33..126 }) {
             "Enter a private 1-256-character token with no whitespace"
         }
-        if (method == "GET") topics(topic) else require(topicPattern.matches(topic)) { "Invalid publish topic" }
+        require(topicPattern.matches(topic)) { "Invalid single topic" }
         val base = URL(server.trimEnd('/'))
         require(base.protocol == "https" && base.host.isNotBlank() && base.userInfo == null &&
             (base.path.isEmpty() || base.path == "/") && base.query == null && base.ref == null) {
@@ -94,32 +99,55 @@ object NotifyApi {
         }
     }
 
-    data class StreamEvent(val notice: Notice? = null, val open: Boolean = false, val truncated: Boolean = false)
+    data class StreamEvent(val topic: String, val notice: Notice? = null, val open: Boolean = false,
+                           val truncated: Boolean = false, val disconnected: Boolean = false)
+
+    // A single combined ntfy URL does not reliably give a cross-topic ID cursor.
+    // One independently retried stream per admitted topic; callers commit the cursor
+    // only after collecting the corresponding event.
+    fun subscriptions(server: String, token: String, topicList: String,
+                      cursors: Map<String, String>) = channelFlow {
+        topics(topicList).forEach { name ->
+            launch {
+                var retry = 1000L
+                while (isActive) {
+                    try {
+                        stream(server, token, name, cursors[name] ?: "10m").collect { event ->
+                            if (event.notice != null) retry = 1000L
+                            send(event)
+                        }
+                    } catch (e: CancellationException) { throw e }
+                    catch (_: Exception) { /* no private network details in logs */ }
+                    send(StreamEvent(name, disconnected = true))
+                    delay(retry)
+                    retry = (retry * 2).coerceAtMost(30_000L)
+                }
+            }
+        }
+    }
 
     // The connection belongs to the collection. Cancellation disconnects it,
     // including when the activity leaves STARTED or the user disconnects.
     fun stream(server: String, token: String, topic: String, since: String) = callbackFlow {
         require(since == "10m" || Regex("^[A-Za-z0-9_-]{1,64}$").matches(since))
-        val subscribed = topics(topic)
-        val path = subscribed.joinToString(",")
-        val connection = connect(server, token, path,
-            "/$path/json?since=" + URLEncoder.encode(since, "UTF-8"), "GET")
+        val connection = connect(server, token, topic,
+            "/$topic/json?since=" + URLEncoder.encode(since, "UTF-8"), "GET")
         connection.readTimeout = 90_000
         val worker = launch(Dispatchers.IO) {
             try {
                 require(connection.responseCode == 200) { "Subscription rejected" }
-                send(StreamEvent(open = true, truncated = connection.getHeaderField("X-Messages-Truncated") == "1"))
+                send(StreamEvent(topic, open = true, truncated = connection.getHeaderField("X-Messages-Truncated") == "1"))
                 BufferedInputStream(connection.inputStream).use { input ->
                     while (true) {
                         val line = readFrame(input) ?: break
                         if (line.isBlank()) continue
                         val item = JSONObject(line)
-                        if (item.optString("event") != "message" || item.optString("topic") !in subscribed) continue
+                        if (item.optString("event") != "message" || item.optString("topic") != topic) continue
                         val id = item.optString("id")
                         if (!Regex("^[A-Za-z0-9_-]{1,64}$").matches(id)) continue
                         val time = item.optLong("time", -1)
                         if (time !in 0..253402300799L) continue
-                        send(StreamEvent(Notice(id, item.optString("title"), item.optString("message"),
+                        send(StreamEvent(topic, Notice(id, item.optString("title"), item.optString("message"),
                             item.optInt("priority", 3).coerceIn(1, 5), java.time.Instant.ofEpochSecond(time).toString(), item.optString("topic"))))
                     }
                 }

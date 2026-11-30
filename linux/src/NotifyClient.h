@@ -11,6 +11,8 @@
 #include <QTimer>
 #include <QSet>
 #include <QQueue>
+#include <QHash>
+#include <QSharedPointer>
 
 class NotifyClient final : public QObject {
     Q_OBJECT
@@ -53,6 +55,17 @@ signals:
     void desktopAlertsEnabledChanged();
 
 private:
+    struct StreamState {
+        QPointer<QNetworkReply> reply;
+        QByteArray frame;
+        QString cursor;
+        int retryMs = 1000;
+        bool waiting = false;
+        bool online = false;
+        bool truncated = false;
+    };
+    void startTopic(const QString &topic, const QSharedPointer<StreamState> &state);
+    void updateStreamStatus();
     bool ready();
     void setStatus(const QString &value);
     void notifyDesktop() const;
@@ -65,16 +78,12 @@ private:
     QString m_status = QStringLiteral("Enter your server URL and token");
     QVariantList m_messages;
     QNetworkAccessManager m_network;
-    QPointer<QNetworkReply> m_stream;
+    QHash<QString, QSharedPointer<StreamState>> m_streams;
     QPointer<QNetworkReply> m_publish;
-    QTimer m_retry;
-    QByteArray m_frame;
     QSet<QString> m_seen;
     QQueue<QString> m_seenOrder;
-    int m_retryMs = 1000;
     qint64 m_sessionStart = 0;
     bool m_active = false;
     bool m_desktopAlertsEnabled = false;
-    QString m_lastSeenId;
     quint64 m_configurationEpoch = 0;
 };

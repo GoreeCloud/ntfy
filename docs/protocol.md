@@ -1,6 +1,6 @@
 # ntfy protocol and privacy boundaries
 
-- GET /TOPIC[,TOPIC]/json?since=10m initially, then since=<last message ID>: bounded 64 KiB newline-delimited JSON frames, accept only matching message events, deduplicate a bounded set of 2048 IDs, display at most 50. Reconnect with 1–30s backoff, 90s read/idle timeout.
+- GET /TOPIC/json?since=10m initially, then since=<last message ID>: bounded 64 KiB newline-delimited JSON frames, accept only matching message events, deduplicate a bounded set of 2048 IDs, display at most 50. Reconnect with 1–30s backoff, 90s read/idle timeout.
 - POST /: JSON with topic, title, message, priority; HTTP 200 indicates acceptance.
 - Authorization: Bearer access token. HTTPS only, no redirects; no credentials in URLs. Bounded history reads, no automatic attachments/actions, no persistent message history. Explicit connect/disconnect.
 - Reference: https://docs.ntfy.sh/subscribe/api/ and https://docs.ntfy.sh/publish/.
@@ -26,4 +26,4 @@ Background permission revocation: Android checks notification visibility while t
 
 Linux CI runs the real Qt Quick executable offscreen for a short startup smoke test, checks that a window loaded without QML warnings, and exits without connecting. This does not qualify the host desktop system tray, Wayland/X11 behavior, D-Bus delivery, or native HTTPS traffic.
 
-Multi-topic admission: 1–8 unique ASCII topic names, each 1–64 characters, comma-separated; reject wildcards and path/query separators. Combined stream only admits configured topics; publish requires explicit single subscribed topic selection. One global cursor and bounded inbox, with all-or-nothing server ACL admission. The isolated fixture exercises cross-topic denial and replay.
+Multi-topic admission: 1–8 unique ASCII topic names, each 1–64 characters, comma-separated; reject wildcards and path/query separators. Independent stream per topic with a separate reconnect cursor and retry schedule; publish requires explicit single subscribed topic selection. One shared bounded inbox. An unauthorized topic does not advance or interrupt other subscriptions. The isolated fixture exercises simultaneous streams, cross-topic denial and separate replay. A combined URL with a single message ID was rejected as an architecture after the v2.38.3 fixture demonstrated older messages replaying from another topic.
