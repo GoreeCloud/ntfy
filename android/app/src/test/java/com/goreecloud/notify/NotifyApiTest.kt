@@ -84,4 +84,15 @@ class NotifyApiTest {
             (1..9).joinToString(",") { "t$it" })) rejects { NotifyApi.topics(invalid) }
         rejects { NotifyApi.connect("https://notify.example.com", token, "alpha,beta", "/", "POST") }
     }
+    @Test fun rejectsMalformedOriginsBeforeConnectionAndNormalizesValidOnes() {
+        for (origin in listOf("https://", "https://example.com:", "https://example.com:0",
+            "https://example.com:65536", "https://example.com/?", "https://example.com/#",
+            "https://example.com/..", "https://example.com/\\evil", "https://example.com\n",
+            "https://example.com//", "https://@example.com")) {
+            assertFalse(origin, NotifyApi.validConnection(origin, token, "alpha"))
+        }
+        assertTrue(NotifyApi.validConnection("https://example.com:443/", token, "alpha,beta"))
+        assertEquals("https://example.com:443", NotifyApi.validatedOrigin("https://example.com:443/", token, "alpha"))
+        assertFalse(NotifyApi.validConnection("https://example.com", "bad token", "alpha"))
+    }
 }

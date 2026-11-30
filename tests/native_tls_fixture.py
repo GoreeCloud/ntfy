@@ -160,7 +160,7 @@ def main():
                     assert state["alpha_initial"] >= 1 and state["alpha_resume"] >= 1
                     assert state["beta_initial"] >= 1 and state["beta_resume"] >= 1
                     assert all(state[x + "_initial"] >= 1 for x in ("gamma", "delta", "epsilon", "zeta"))
-                    assert state["/redirect/json"] >= 1 and state["/denied/json"] >= 1
+                    assert state["/redirect/json"] == 1 and state["/denied/json"] == 1
                     assert state["publish"] == 1 and state["/sink"] == 0
                 print("PASS native TLS trust, hostname, redirect refusal, topic isolation and publish under concurrent subscriptions")
             finally:

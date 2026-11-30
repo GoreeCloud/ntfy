@@ -14,9 +14,11 @@ import javax.crypto.SecretKey
 // exports keys, falls back to plaintext, or automatically restores a profile.
 internal class ConnectionProfile(val server: String, val token: String, val topics: String)
 
-internal class ProfileStore(context: Context) {
-    private val file = AtomicFile(File(context.noBackupFilesDir, "notify-connection.v1"))
-    private val alias = "goreecloud.notify.connection.v1"
+internal class ProfileStore(context: Context, private val slot: String = "connection") {
+    init { require(slot == "connection" || Regex("^qualification-[a-f0-9]{32}$").matches(slot)) }
+    private val file = AtomicFile(File(context.noBackupFilesDir, "notify-$slot.v1"))
+    private val alias = "goreecloud.notify.$slot.v1"
+    companion object { private val lock = Any() }
     private fun store() = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
 
     private fun key(create: Boolean): SecretKey {
@@ -39,12 +41,11 @@ internal class ProfileStore(context: Context) {
     private fun validated(profile: ConnectionProfile): ConnectionProfile {
         val topics = NotifyApi.topics(profile.topics)
         // Constructing an HttpURLConnection does not connect to the server.
-        NotifyApi.connect(profile.server, profile.token, topics.first(), "/", "GET").disconnect()
-        require(profile.server.length <= 2048)
-        return ConnectionProfile(profile.server, profile.token, topics.joinToString(","))
+        val origin = NotifyApi.validatedOrigin(profile.server, profile.token, topics.first())
+        return ConnectionProfile(origin, profile.token, topics.joinToString(","))
     }
 
-    @Synchronized fun save(profile: ConnectionProfile) {
+    fun save(profile: ConnectionProfile) = synchronized(lock) {
         val value = validated(profile)
         val plain = JSONObject().put("server", value.server).put("token", value.token)
             .put("topics", value.topics).toString().toByteArray(Charsets.UTF_8)
@@ -59,7 +60,7 @@ internal class ProfileStore(context: Context) {
         }
     }
 
-    @Synchronized fun load(): ConnectionProfile {
+    fun load(): ConnectionProfile = synchronized(lock) {
         val encrypted = file.openRead().use { input ->
             val bytes = ByteArray(8222)
             var size = 0
@@ -72,13 +73,13 @@ internal class ProfileStore(context: Context) {
             bytes.copyOf(size)
         }
         val plain = ProfileCipher.decrypt(key(false), encrypted)
-        return try {
+        try {
             val item = JSONObject(plain.toString(Charsets.UTF_8))
             validated(ConnectionProfile(item.getString("server"), item.getString("token"), item.getString("topics")))
         } finally { plain.fill(0) }
     }
 
-    @Synchronized fun forget() {
+    fun forget() = synchronized(lock) {
         // Destroy the key before removing the ciphertext. No recoverable plaintext.
         store().deleteEntry(alias)
         file.delete()

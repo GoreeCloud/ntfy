@@ -32,7 +32,7 @@ internal object BackgroundSession {
         private set
 
     fun start(context: Context, value: Config): Boolean {
-        if (startingOrRunning || config != null) return false
+        if (startingOrRunning || config != null || !NotifyApi.validConnection(value.server, value.token, value.topic)) return false
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS)
                 != PackageManager.PERMISSION_GRANTED) return false
@@ -143,6 +143,7 @@ class BackgroundSubscription : Service() {
             val cursors = mutableMapOf<String, String>()
             val online = mutableSetOf<String>()
             val truncated = mutableSetOf<String>()
+            val blocked = mutableSetOf<String>()
             val count = NotifyApi.topics(config.topic).size
             val start = java.time.Instant.now().epochSecond
             val throttle = AlertThrottle()
@@ -153,8 +154,10 @@ class BackgroundSubscription : Service() {
                     if (event.truncated) truncated.add(event.topic)
                 }
                 if (event.disconnected) online.remove(event.topic)
+                if (event.blocked) blocked.add(event.topic)
                 val status = "Background: ${online.size}/$count topics live" +
-                    (if (online.size < count) " · connecting/retrying" else "") +
+                    (if (blocked.isNotEmpty()) " · ${blocked.size} rejected; disconnect to change settings" else "") +
+                    (if (online.size + blocked.size < count) " · connecting/retrying" else "") +
                     (if (truncated.isNotEmpty()) " · older history truncated" else "")
                 BackgroundSession.update(status)
                 event.notice?.let { notice ->
