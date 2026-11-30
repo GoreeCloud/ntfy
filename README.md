@@ -12,7 +12,7 @@ Native Android and Linux clients for a user-managed [ntfy](https://ntfy.sh/) ser
 
 Android: full JDK 17+, Android SDK 36. Run `cd android && ./gradlew :app:assembleDebug`. Debug APK only; release signing and hardware acceptance pending.
 
-Linux: Qt 6.12.0 Quick, QuickControls2, Network, DBus and Widgets, CMake 3.26+, C++17. Run `cmake -S linux -B build/linux && cmake --build build/linux`. Launch `build/linux/goreecloud-notify`.
+Linux: Qt 6.12.0 Quick, QuickControls2, Network, DBus, Widgets and Concurrent; libsecret-1 development headers, CMake 3.26+, C++17. Run `cmake -S linux -B build/linux && cmake --build build/linux`. Launch `build/linux/goreecloud-notify`.
 
 Use a private HTTPS ntfy instance with topic ACLs and least-privilege access tokens. No server is preselected or contacted without explicit input. Do not rely on this preview for urgent or emergency delivery.
 
@@ -32,3 +32,5 @@ Both clients offer in-memory case-insensitive title/body search and minimum-prio
 For repeated local Preview installs, `tools/sign-preview.sh input.apk output.apk` verifies the input signature and Preview application ID, then uses an owner-only, persistent local test signing identity. It requires a verified JDK, SDK build-tools 36.0.0, OpenSSL and flock. The generated key and password stay outside the repository. Keep the key and password in a separately protected backup before relying on update continuity. Never use this test identity for production or upload it to CI. The helper does not prove the source provenance of arbitrary input APKs; first validate the exact CI run and checksum.
 
 Subscriptions use up to eight independent ntfy streams, per-topic replay cursors, and one bounded 50-message inbox. Topic filters are local; an unauthorized topic retries without stopping other subscriptions. Reconnect replay depends on server retention. No automatic cross-topic publishing.
+
+Optional explicit connection-profile storage: Android Keystore encrypted no-backup file; Linux desktop Secret Service via libsecret. Both default to memory-only, require explicit save/load/forget, never autoconnect and have no plaintext fallback. Linux requires an available trusted keyring service and provider-dependent storage protections. No persistent inbox history.

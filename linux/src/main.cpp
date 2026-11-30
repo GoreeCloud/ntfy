@@ -1,4 +1,5 @@
 #include "NotifyClient.h"
+#include "ProfileStore.h"
 
 #include <QApplication>
 #include <QSystemTrayIcon>
@@ -18,10 +19,12 @@ int main(int argc, char *argv[]) {
     const bool smoke = app.arguments().contains(QStringLiteral("--smoke-test"));
     bool qmlWarning = false;
     NotifyClient client;
+    ProfileStore profiles;
     QQmlApplicationEngine engine;
     if (smoke) QObject::connect(&engine, &QQmlApplicationEngine::warnings, &app,
         [&](const QList<QQmlError> &) { qmlWarning = true; });
     engine.rootContext()->setContextProperty(QStringLiteral("notify"), &client);
+    engine.rootContext()->setContextProperty(QStringLiteral("profiles"), &profiles);
     const bool trayAvailable = QSystemTrayIcon::isSystemTrayAvailable();
     engine.rootContext()->setContextProperty(QStringLiteral("trayAvailable"), trayAvailable);
     engine.loadFromModule(QStringLiteral("GoreeCloud.Notify"), QStringLiteral("Main"));

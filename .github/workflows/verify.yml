@@ -52,6 +52,8 @@ jobs:
           target: desktop
           arch: linux_gcc_64
           cache: false
+      - name: Install Secret Service development headers
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libsecret-1-dev
       - name: Configure Qt Quick
         run: cmake -S linux -B build/linux -DCMAKE_BUILD_TYPE=Release -DNOTIFY_NATIVE_TESTS=ON
       - name: Compile native Linux client

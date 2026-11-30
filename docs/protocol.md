@@ -32,6 +32,14 @@ Multi-topic admission: 1–8 unique ASCII topic names, each 1–64 characters, c
 
 The CI-only C++ harness links the actual NotifyClient and uses a synthetic loopback HTTPS fixture with an ephemeral certificate. It checks rejection of untrusted and wrong-host certificates, manual redirect refusal, independent reconnect cursors, duplicates and wrong-topic frames, HTTP 403 isolation, and explicit publish during concurrent streams. The trusted fixture CA is scoped to the test process, not the installed client or OS. The harness is not installed. This is not production-server, Android TLS, or physical desktop acceptance.
 
+## Optional Android encrypted connection profile
+
+Default mode remains session-memory only. Explicit confirmed save stores one bounded connection profile (server origin, token, topic names) in Android no-backup storage using AES-256-GCM and an AndroidKeyStore-generated non-exported key. Ciphertext version, random IV and authenticated context are validated; corrupt or missing keys fail closed. Load is explicit, never connects automatically. Forget destroys the key and removes the local encrypted file; it does not revoke the server token. No history, drafts, alert preferences, logs, plaintext fallback, or cloud synchronization. Hardware backing and user-authentication binding are not assumed; device/application compromise can still expose decrypted values. Local recovery and actual device keystore testing remain separate acceptance gates.
+
+## Optional Linux desktop Secret Service profile
+
+A user-confirmed Save stores one connection profile in the default Secret Service collection through libsecret; server, token and topics are secret payload, not searchable attributes. Load and Forget are explicit and never connect automatically. The UI stays responsive using QtConcurrent, with cancellation requested when the app exits. No keyring service means failure, not plaintext fallback. The provider controls storage encryption, unlock prompts and access; no hardware backing or user-auth binding is assumed. No history, drafts or alert settings persisted. A desktop keyring runtime qualification is required before claiming verified provider behavior.
+
 ## Per-topic alert consent
 
 Alert delivery is separate from inbox filtering: optional generic OS alerts, per-topic mute, minimum priority, and a three-second monotonic global throttle. Muted and throttled messages still appear in the bounded inbox. Android background policy is snapshotted on explicit start; disconnect to change it. Linux policy is live during a session. No topic or message content is sent to the OS notification subsystem. Policy is not persisted. Replay timestamps are server-controlled and clock skew remains a limitation.

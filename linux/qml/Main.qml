@@ -16,6 +16,38 @@ ApplicationWindow {
     property bool compact: width < 820
     property bool connected: false
     property bool keepInTray: false
+    property string profileAction: ""
+    property string profileStatus: ""
+    Connections {
+        target: profiles
+        function onResult(message) { root.profileStatus = message }
+        function onLoaded(server, token, topics) {
+            if (!root.connected) {
+                serverInput.text = server
+                tokenInput.text = token
+                topicInput.text = topics
+            }
+        }
+    }
+    Dialog {
+        id: profileConfirm
+        modal: true
+        title: root.profileAction === "save" ? "Save keyring profile?" :
+            root.profileAction === "load" ? "Load keyring profile?" : "Forget keyring profile?"
+        standardButtons: Dialog.Ok | Dialog.Cancel
+        Label {
+            width: 320
+            wrapMode: Text.Wrap
+            text: root.profileAction === "save" ? "Replace the local keyring profile with these connection fields." :
+                root.profileAction === "load" ? "Replace connection fields without connecting." :
+                "Remove the local keyring profile. This does not revoke the server token."
+        }
+        onAccepted: {
+            if (root.profileAction === "save") profiles.save(serverInput.text, tokenInput.text, topicInput.text)
+            else if (root.profileAction === "load") profiles.load()
+            else { tokenInput.clear(); profiles.forget() }
+        }
+    }
     property string selectedPublishTopic: ""
     property var subscribedTopics: notify.topics(topicInput.text)
     property var filteredMessages: notify.filterMessages(searchInput.text, minimumPriority.currentIndex + 1, notify.messages, topicFilter.currentIndex > 0 ? topicFilter.currentText : "")
@@ -87,7 +119,7 @@ ApplicationWindow {
                             Layout.fillWidth: true
                             id: serverInput
                             text: ""
-                            enabled: !root.connected
+                            enabled: !root.connected && !profiles.busy
                             Accessible.name: "Server URL"
 
                             placeholderText: "https://notify.example.com"
@@ -99,7 +131,7 @@ ApplicationWindow {
                         TextField {
                             Layout.fillWidth: true
                             id: tokenInput
-                            enabled: !root.connected
+                            enabled: !root.connected && !profiles.busy
                             echoMode: TextInput.Password
                             Accessible.name: "API token"
                             placeholderText: "Private API token"
@@ -113,7 +145,7 @@ ApplicationWindow {
                             Layout.fillWidth: true
                             id: topicInput
                             text: "general"
-                            enabled: !root.connected
+                            enabled: !root.connected && !profiles.busy
                             Accessible.name: "Comma-separated topics"
                             maximumLength: 600
 
@@ -124,7 +156,7 @@ ApplicationWindow {
                     Layout.fillWidth: true
                     Button {
                         text: root.connected ? "Disconnect" : "Connect"
-                        enabled: !notify.publishing && (root.connected || (serverInput.text.length > 0 && tokenInput.text.length > 0 && root.subscribedTopics.length > 0))
+                        enabled: !profiles.busy && !notify.publishing && (root.connected || (serverInput.text.length > 0 && tokenInput.text.length > 0 && root.subscribedTopics.length > 0))
                         onClicked: {
                             if (root.connected) { root.connected = false; notify.stop(); notify.apiToken = ""; tokenInput.clear() }
                             else { notify.serverUrl = serverInput.text; notify.topic = topicInput.text; notify.apiToken = tokenInput.text; root.connected = true; notify.refresh() }
@@ -138,6 +170,19 @@ ApplicationWindow {
                         onToggled: notify.desktopAlertsEnabled = checked
                     }
                     Item { Layout.fillWidth: true }
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    Label { text: "Optional desktop keyring"; color: GoreeTokens.softText }
+                    Button { text: "Save"; enabled: !root.connected && !profiles.busy && root.subscribedTopics.length > 0 && tokenInput.text.length > 0; onClicked: { root.profileAction = "save"; profileConfirm.open() } }
+                    Button { text: "Load"; enabled: !root.connected && !profiles.busy; onClicked: { root.profileAction = "load"; profileConfirm.open() } }
+                    Button { text: "Forget"; enabled: !root.connected && !profiles.busy; onClicked: { root.profileAction = "forget"; profileConfirm.open() } }
+                }
+                Label {
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    text: root.profileStatus === "" ? "Off unless saved explicitly. Requires an available desktop Secret Service; no plaintext fallback." : root.profileStatus
+                    color: GoreeTokens.softText
                 }
                 RowLayout {
                     visible: notify.desktopAlertsEnabled
