@@ -55,7 +55,7 @@ jobs:
           arch: linux_gcc_64
           cache: false
       - name: Install Secret Service development headers
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libsecret-1-dev gnome-keyring dbus-x11 desktop-file-utils
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libsecret-1-dev gnome-keyring dbus-x11 desktop-file-utils trayer xvfb xauth libxcb-cursor0 libxkbcommon-x11-0
       - name: Configure Qt Quick
         run: cmake -S linux -B build/linux -DCMAKE_BUILD_TYPE=Release -DNOTIFY_NATIVE_TESTS=ON
       - name: Compile native Linux client
@@ -65,6 +65,8 @@ jobs:
           QT_QPA_PLATFORM: offscreen
           QT_QUICK_BACKEND: software
         run: timeout 20s build/linux/goreecloud-notify --smoke-test
+      - name: Qualify isolated X11 tray lifecycle
+        run: bash tests/linux_tray_fixture.sh build/linux/goreecloud-notify
       - name: Test native HTTPS streams against isolated TLS fixture
         run: python3 tests/native_tls_fixture.py build/linux/notify-native-tls-fixture
       - name: Qualify isolated Linux desktop keyring

@@ -26,6 +26,8 @@ desktop-file-validate "$entry"
 grep -qx 'Exec=goreecloud-notify' "$entry"
 test -f "$tmp/stage/share/doc/goreecloud-notify/LICENSE"
 test -f "$tmp/stage/share/doc/goreecloud-notify/README.md"
+test -f "$tmp/stage/share/doc/goreecloud-notify/gc-ui-MIT.txt"
+test -f "$tmp/stage/share/doc/goreecloud-notify/protocol.md"
 test -z "$(find "$tmp/stage" -type f -name '*fixture*')"
 if ldd "$exe" | grep -q 'not found'; then echo 'Missing runtime dependency'; exit 3; fi
 # Run from outside the build and installation directories using the declared Qt runtime.
