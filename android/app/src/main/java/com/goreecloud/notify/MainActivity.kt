@@ -100,8 +100,8 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
                         }
                         event.notice?.let { notice ->
                             retry = 1000L
-                            cursor = notice.id
                             if (seen.add(notice.id)) {
+                                cursor = notice.id
                                 if (seen.size > 2048) seen.remove(seen.first())
                                 messages = (listOf(notice) + messages).take(50)
                                 if (foregroundAlerts && java.time.Instant.parse(notice.createdAt).epochSecond > sessionStart) {
@@ -185,26 +185,32 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
             HorizontalDivider()
             Text("Publish", style = MaterialTheme.typography.titleLarge)
             OutlinedTextField(
-                value = title, onValueChange = { title = it.take(160) },
+                value = title, onValueChange = { title = it.take(160) }, enabled = !sending,
                 label = { Text("Title (optional)") }, modifier = Modifier.fillMaxWidth()
             )
             OutlinedTextField(
-                value = body, onValueChange = { body = it.take(4096) },
+                value = body, onValueChange = { body = it.take(4096) }, enabled = !sending,
                 label = { Text("Message") }, minLines = 3, modifier = Modifier.fillMaxWidth()
             )
             Text("Priority: $priority", style = MaterialTheme.typography.bodyMedium)
             Slider(value = priority.toFloat(), onValueChange = { priority = it.toInt() },
-                valueRange = 1f..5f, steps = 3)
+                valueRange = 1f..5f, steps = 3, enabled = !sending)
             Button(
                 enabled = ready && body.isNotBlank() && !sending,
                 modifier = Modifier.fillMaxWidth(),
                 onClick = {
                     sending = true
                     scope.launch {
-                        runCatching { NotifyApi.publish(server, token, topic, title, body, priority) }
-                            .onSuccess { body = ""; title = ""; status = "Published to #$topic" }
-                            .onFailure { status = "Publish failed; check server and access" }
-                        sending = false
+                        try {
+                            NotifyApi.publish(server, token, topic, title, body, priority)
+                            body = ""; title = ""; status = "Notification published"
+                        } catch (e: kotlinx.coroutines.CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            status = "Publish unconfirmed · check inbox before retrying"
+                        } finally {
+                            sending = false
+                        }
                     }
                 }
             ) { Text(if (sending) "Publishing…" else "Publish notification") }

@@ -7,3 +7,9 @@
 - Android streams while STARTED; Linux while visible. Generic alerts exclude messages timestamped before or at session start; server clock skew can affect this heuristic. Replay truncation is surfaced when the server reports it. No background delivery, multiple topics, account sync, or guaranteed delivery. Cached replay can miss messages beyond retention.
 - GoreeShield: consent and generic previews. Wardveil: TLS and bounded parsing. Mesh: direct ntfy API. Identity: ntfy ACL/token authorization only; GoreeCloud SSO pending. GoreeCloud UI: retained source-level token snapshots; visual and device acceptance pending.
 - Prior source: local preserved worktrees dated 2026-11-25, no ntfy code import. GoreeCloud UI MIT source snapshot retained; Qt, Kotlin, AndroidX, Gradle have independent upstream licensing obligations.
+
+## Publish safety and qualification
+
+Publish submits one request at a time. The composer is locked during submission, cleared only on HTTP 200, and preserved on an unconfirmed result. A timeout does not prove the server rejected the request; check the inbox before retrying. No automatic publish retries.
+
+The pinned ntfy 2.38.3 loopback-only fixture exercises anonymous/cross-topic denial, authenticated JSON publishing, cached replay and live NDJSON delivery. It uses generated temporary credentials and removes its container. It checks the protocol rather than native TLS, device UI, or production deployment. Run after pulling the exact image with `python3 tests/ntfy_protocol_fixture.py`.

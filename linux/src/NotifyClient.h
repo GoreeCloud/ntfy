@@ -19,6 +19,7 @@ class NotifyClient final : public QObject {
     Q_PROPERTY(QString topic READ topic WRITE setTopic NOTIFY settingsChanged)
     Q_PROPERTY(QVariantList messages READ messages NOTIFY messagesChanged)
     Q_PROPERTY(QString status READ status NOTIFY statusChanged)
+    Q_PROPERTY(bool publishing READ publishing NOTIFY publishingChanged)
     Q_PROPERTY(bool desktopAlertsEnabled READ desktopAlertsEnabled WRITE setDesktopAlertsEnabled NOTIFY desktopAlertsEnabledChanged)
 
 public:
@@ -29,6 +30,7 @@ public:
     QString topic() const { return m_topic; }
     QVariantList messages() const { return m_messages; }
     QString status() const { return m_status; }
+    bool publishing() const { return !m_publish.isNull(); }
     bool desktopAlertsEnabled() const { return m_desktopAlertsEnabled; }
     void setDesktopAlertsEnabled(bool enabled);
 
@@ -41,6 +43,8 @@ public:
     Q_INVOKABLE void publish(const QString &title, const QString &body, int priority);
 
 signals:
+    void publishingChanged();
+    void publishSucceeded();
     void settingsChanged();
     void messagesChanged();
     void statusChanged();
@@ -60,6 +64,7 @@ private:
     QVariantList m_messages;
     QNetworkAccessManager m_network;
     QPointer<QNetworkReply> m_stream;
+    QPointer<QNetworkReply> m_publish;
     QTimer m_retry;
     QByteArray m_frame;
     QSet<QString> m_seen;
