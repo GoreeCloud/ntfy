@@ -21,9 +21,9 @@ android {
     buildTypes {
         debug {
             // Side-by-side test package; never replace the family's installed app.
-            applicationIdSuffix = ".preview"
+            applicationIdSuffix = if (providers.gradleProperty("isolatedConsentQualification").orNull == "true") ".qualification" else ".preview"
             versionNameSuffix = "-preview"
-            manifestPlaceholders["notifyLabel"] = "GoreeCloud Notify Preview"
+            manifestPlaceholders["notifyLabel"] = if (providers.gradleProperty("isolatedConsentQualification").orNull == "true") "Notify isolated qualification" else "GoreeCloud Notify Preview"
         }
         release {
             isMinifyEnabled = false

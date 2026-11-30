@@ -18,6 +18,14 @@ class ProfileQualification : Instrumentation() {
     override fun onStart() {
         val result = Bundle()
         val context = targetContext
+        val mode = options.getString("fixtureMode")
+        if (context.packageName == "com.goreecloud.notify.qualification" && mode in setOf("consent-denied", "consent-active", "consent-cleared")) {
+            val ok = runCatching { ConsentQualification.verify(this, mode!!) }
+                .onFailure { result.putString("failure", it.javaClass.simpleName) }.isSuccess
+            result.putString("stream", if (ok) "PASS: isolated consent $mode" else "FAIL: isolated consent $mode")
+            finish(if (ok) Activity.RESULT_OK else Activity.RESULT_CANCELED, result)
+            return
+        }
         if (context.packageName != "com.goreecloud.notify.preview") {
             result.putString("stream", "REFUSED: qualification requires Preview package")
             finish(Activity.RESULT_CANCELED, result)
