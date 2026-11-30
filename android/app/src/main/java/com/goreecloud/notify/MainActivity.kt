@@ -31,6 +31,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.goreecloud.ui.material3.GoreeCloudExpressiveTheme
+import com.goreecloud.ui.material3.GoreeAccent
 import com.goreecloud.ui.material3.GoreeDestination
 import com.goreecloud.ui.material3.GoreeFloatingNavigationBar
 import kotlinx.coroutines.delay
@@ -50,7 +51,7 @@ class MainActivity : ComponentActivity() {
             NotificationChannel("notify_topics", "Topic activity", NotificationManager.IMPORTANCE_DEFAULT)
         )
         setContent {
-            GoreeCloudExpressiveTheme {
+            GoreeCloudExpressiveTheme(accent = GoreeAccent.Lagoon) {
                 NotifyScreen(onNewMessage = {
                     if (Build.VERSION.SDK_INT < 33 ||
                         ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
