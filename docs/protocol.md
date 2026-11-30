@@ -39,3 +39,7 @@ Default mode remains session-memory only. Explicit confirmed save stores one bou
 ## Optional Linux desktop Secret Service profile
 
 A user-confirmed Save stores one connection profile in the default Secret Service collection through libsecret; server, token and topics are secret payload, not searchable attributes. Load and Forget are explicit and never connect automatically. The UI stays responsive using QtConcurrent, with cancellation requested when the app exits. No keyring service means failure, not plaintext fallback. The provider controls storage encryption, unlock prompts and access; no hardware backing or user-auth binding is assumed. No history, drafts or alert settings persisted. A desktop keyring runtime qualification is required before claiming verified provider behavior.
+
+## Per-topic alert consent
+
+Alert delivery is separate from inbox filtering: optional generic OS alerts, per-topic mute, minimum priority, and a three-second monotonic global throttle. Muted and throttled messages still appear in the bounded inbox. Android background policy is snapshotted on explicit start; disconnect to change it. Linux policy is live during a session. No topic or message content is sent to the OS notification subsystem. Policy is not persisted. Replay timestamps are server-controlled and clock skew remains a limitation.

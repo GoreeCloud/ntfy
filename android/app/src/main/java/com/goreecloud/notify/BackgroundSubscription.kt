@@ -21,7 +21,8 @@ import kotlinx.coroutines.flow.collect
 // Process-local only. No credential or topic is placed in an Intent, disk,
 // saved instance state, or notification. All mutations occur on the main thread.
 internal object BackgroundSession {
-    class Config(val server: String, val token: String, val topic: String, val alerts: Boolean)
+    class Config(val server: String, val token: String, val topic: String, val alerts: Boolean,
+                 val mutedTopics: Set<String> = emptySet(), val alertMinimum: Int = 1)
     data class State(val active: Boolean = false, val status: String = "Disconnected",
                      val messages: List<Notice> = emptyList())
     private val mutable = MutableStateFlow(State())
@@ -144,6 +145,7 @@ class BackgroundSubscription : Service() {
             val truncated = mutableSetOf<String>()
             val count = NotifyApi.topics(config.topic).size
             val start = java.time.Instant.now().epochSecond
+            val throttle = AlertThrottle()
             NotifyApi.subscriptions(config.server, config.token, config.topic, cursors).collect { event ->
                 if (BackgroundSession.config !== config) return@collect
                 if (event.open) {
@@ -161,7 +163,8 @@ class BackgroundSubscription : Service() {
                         if (seen.size > 2048) seen.remove(seen.first())
                         BackgroundSession.update(status,
                             (listOf(notice) + BackgroundSession.state.value.messages).sortedByDescending { it.createdAt }.take(50))
-                        if (config.alerts && java.time.Instant.parse(notice.createdAt).epochSecond > start &&
+                        if (AlertPolicy.allows(notice, config.alerts, config.mutedTopics, config.alertMinimum, start) &&
+                            throttle.accept(android.os.SystemClock.elapsedRealtime()) &&
                             manager.areNotificationsEnabled()) {
                             manager.notify(1702, Notification.Builder(this@BackgroundSubscription, "notify_topics")
                                 .setSmallIcon(android.R.drawable.ic_dialog_info)

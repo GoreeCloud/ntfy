@@ -34,23 +34,11 @@ bool valid(const QVariantMap &fields) {
 }
 }
 
-ProfileStore::ProfileStore(QObject *parent) : QObject(parent) {
-    connect(&m_watcher, &QFutureWatcher<QVariantMap>::finished, this, [this] {
-        const auto value = m_watcher.result();
-        m_cancel.clear();
-        m_busy = false;
-        emit busyChanged();
-        if (value.value("ok").toBool()) {
-            if (value.value("operation") == "load")
-                emit loaded(value.value("server").toString(), value.value("token").toString(), value.value("topics").toString());
-            emit result(value.value("message").toString());
-        } else emit result(QStringLiteral("Keyring operation failed · no plaintext fallback"));
-    });
-}
+ProfileStore::ProfileStore(QObject *parent) : QObject(parent) {}
 
 ProfileStore::~ProfileStore() {
     if (m_cancel) g_cancellable_cancel(m_cancel.data());
-    if (m_watcher.isRunning()) m_watcher.waitForFinished();
+    if (m_watcher) m_watcher->waitForFinished();
 }
 
 void ProfileStore::save(const QString &server, const QString &token, const QString &topics) {
@@ -68,7 +56,22 @@ void ProfileStore::launch(const QString &operation, const QVariantMap &fields) {
     m_cancel = QSharedPointer<GCancellable>(g_cancellable_new(), [](GCancellable *value) { g_object_unref(value); });
     const auto cancel = m_cancel;
     emit busyChanged();
-    m_watcher.setFuture(QtConcurrent::run([operation, fields, cancel]() -> QVariantMap {
+    m_watcher = new QFutureWatcher<QVariantMap>(this);
+    auto *watcher = m_watcher;
+    connect(watcher, &QFutureWatcher<QVariantMap>::finished, this, [this, watcher] {
+        const auto value = watcher->result();
+        m_watcher = nullptr;
+        watcher->deleteLater();
+        m_cancel.clear();
+        if (value.value("ok").toBool()) {
+            if (value.value("operation") == "load")
+                emit loaded(value.value("server").toString(), value.value("token").toString(), value.value("topics").toString());
+            emit result(value.value("message").toString());
+        } else emit result(QStringLiteral("Keyring operation failed · no plaintext fallback"));
+        m_busy = false;
+        emit busyChanged();
+    });
+    watcher->setFuture(QtConcurrent::run([operation, fields, cancel]() -> QVariantMap {
         GError *error = nullptr;
         QVariantMap result{{"operation", operation}, {"ok", false}};
         if (operation == "save") {

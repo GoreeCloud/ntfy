@@ -11,6 +11,7 @@
 #include <QTimer>
 #include <QSet>
 #include <QQueue>
+#include <QElapsedTimer>
 #include <QHash>
 #include <QSharedPointer>
 
@@ -22,6 +23,8 @@ class NotifyClient final : public QObject {
     Q_PROPERTY(QVariantList messages READ messages NOTIFY messagesChanged)
     Q_PROPERTY(QString status READ status NOTIFY statusChanged)
     Q_PROPERTY(bool publishing READ publishing NOTIFY publishingChanged)
+    Q_PROPERTY(QStringList mutedTopics READ mutedTopics NOTIFY alertPolicyChanged)
+    Q_PROPERTY(int alertMinimum READ alertMinimum WRITE setAlertMinimum NOTIFY alertPolicyChanged)
     Q_PROPERTY(bool desktopAlertsEnabled READ desktopAlertsEnabled WRITE setDesktopAlertsEnabled NOTIFY desktopAlertsEnabledChanged)
 
 public:
@@ -35,6 +38,11 @@ public:
     bool publishing() const { return !m_publish.isNull(); }
     bool desktopAlertsEnabled() const { return m_desktopAlertsEnabled; }
     void setDesktopAlertsEnabled(bool enabled);
+    QStringList mutedTopics() const { return m_muted.values(); }
+    int alertMinimum() const { return m_alertMinimum; }
+    void setAlertMinimum(int value);
+    Q_INVOKABLE void setMuted(const QString &name, bool muted);
+    Q_INVOKABLE bool allowsAlert(const QString &topic, int priority, qint64 time, qint64 start) const;
 
     void setServerUrl(const QString &value);
     void setApiToken(const QString &value);
@@ -53,6 +61,7 @@ signals:
     void messagesChanged();
     void statusChanged();
     void desktopAlertsEnabledChanged();
+    void alertPolicyChanged();
 
 private:
     struct StreamState {
@@ -86,5 +95,8 @@ private:
     qint64 m_sessionStart = 0;
     bool m_active = false;
     bool m_desktopAlertsEnabled = false;
+    QSet<QString> m_muted;
+    int m_alertMinimum = 1;
+    QElapsedTimer m_lastAlert;
     quint64 m_configurationEpoch = 0;
 };

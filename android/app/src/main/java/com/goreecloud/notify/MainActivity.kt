@@ -50,9 +50,10 @@ class MainActivity : ComponentActivity() {
                             .setSmallIcon(android.R.drawable.ic_dialog_info)
                             .setContentTitle("GoreeCloud Notify")
                             .setContentText("A new private notification is available.")
+                            .setVisibility(Notification.VISIBILITY_PRIVATE)
                             .setAutoCancel(true)
                             .build()
-                        manager.notify(System.currentTimeMillis().toInt(), notice)
+                        manager.notify(1702, notice)
                     }
                 })
             }
@@ -98,12 +99,17 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
     val ready = connected && valid
 
     // Live subscription while STARTED. Keep only bounded session memory.
+    var mutedTopics by remember(topic) { mutableStateOf(BackgroundSession.config?.mutedTopics ?: emptySet<String>()) }
+    var alertMinimum by remember { mutableIntStateOf(BackgroundSession.config?.alertMinimum ?: 1) }
     val foregroundAlerts by rememberUpdatedState(alertsEnabled)
+    val foregroundMuted by rememberUpdatedState(mutedTopics)
+    val foregroundMinimum by rememberUpdatedState(alertMinimum)
     LaunchedEffect(background, backgroundEnabled) {
         if (backgroundEnabled && connected) {
             if (!background.active) {
                 connected = false
                 token = ""
+                mutedTopics = emptySet(); alertMinimum = 1; alertsEnabled = false
                 search = ""; minimumPriority = 1; filterTopic = ""; publishTopic = ""
                 messages = emptyList()
                 status = "Background subscription stopped"
@@ -120,6 +126,7 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
         val seen = LinkedHashSet<String>()
         val cursors = mutableMapOf<String, String>()
         val sessionStart = java.time.Instant.now().epochSecond
+        val throttle = AlertThrottle()
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             val online = mutableSetOf<String>()
             val truncated = mutableSetOf<String>()
@@ -137,7 +144,8 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
                         cursors[notice.topic] = notice.id
                         if (seen.size > 2048) seen.remove(seen.first())
                         messages = (listOf(notice) + messages).sortedByDescending { it.createdAt }.take(50)
-                        if (foregroundAlerts && java.time.Instant.parse(notice.createdAt).epochSecond > sessionStart) {
+                        if (AlertPolicy.allows(notice, foregroundAlerts, foregroundMuted, foregroundMinimum, sessionStart) &&
+                            throttle.accept(android.os.SystemClock.elapsedRealtime())) {
                             onNewMessage()
                         }
                     }
@@ -188,9 +196,9 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
                 if (connected) {
                     connected = false
                     if (backgroundEnabled) BackgroundSession.stop(context)
-                    token = ""; messages = emptyList(); search = ""; minimumPriority = 1; filterTopic = ""; publishTopic = ""; status = "Disconnected"
+                    token = ""; messages = emptyList(); search = ""; mutedTopics = emptySet(); alertMinimum = 1; alertsEnabled = false; minimumPriority = 1; filterTopic = ""; publishTopic = ""; status = "Disconnected"
                 } else if (backgroundEnabled) {
-                    connected = BackgroundSession.start(context, BackgroundSession.Config(server, token, topic, alertsEnabled))
+                    connected = BackgroundSession.start(context, BackgroundSession.Config(server, token, topic, alertsEnabled, mutedTopics.toSet(), alertMinimum))
                     status = if (connected) "Starting background subscription" else "Background start blocked · enable notification permission"
                 } else { connected = true; status = "Connecting…" }
             }) { Text(if (connected) "Disconnect" else "Connect") }
@@ -248,6 +256,20 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
                     "message or token appears in OS notifications.",
                 style = MaterialTheme.typography.bodySmall
             )
+            if (alertsEnabled) {
+                Text("Alert minimum priority: $alertMinimum")
+                Slider(value = alertMinimum.toFloat(), onValueChange = { alertMinimum = it.toInt() },
+                    valueRange = 1f..5f, steps = 3, enabled = !connected || !backgroundEnabled)
+                subscribed.forEach { name ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("Mute #$name", Modifier.weight(1f))
+                        Switch(checked = name in mutedTopics, enabled = !connected || !backgroundEnabled,
+                            onCheckedChange = { mutedTopics = if (it) mutedTopics + name else mutedTopics - name })
+                    }
+                }
+                Text("Muted or low-priority messages remain in the inbox. Background policy is fixed until disconnect.",
+                    style = MaterialTheme.typography.bodySmall)
+            }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text("Keep receiving in background", Modifier.weight(1f))
                 Switch(checked = backgroundEnabled, enabled = !connected,

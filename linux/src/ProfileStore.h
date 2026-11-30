@@ -23,7 +23,7 @@ signals:
     void loaded(const QString &server, const QString &token, const QString &topics);
 private:
     void launch(const QString &operation, const QVariantMap &fields = {});
-    QFutureWatcher<QVariantMap> m_watcher;
+    QFutureWatcher<QVariantMap> *m_watcher = nullptr;
     QSharedPointer<GCancellable> m_cancel;
     bool m_busy = false;
 };
