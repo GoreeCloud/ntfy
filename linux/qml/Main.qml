@@ -16,11 +16,13 @@ ApplicationWindow {
     property bool compact: width < 820
     property bool connected: false
 
-    Timer {
-        interval: 20000
-        repeat: true
-        running: root.visible && root.connected
-        onTriggered: notify.refresh()
+    onVisibleChanged: {
+        if (!visible && connected) {
+            connected = false
+            notify.stop()
+            notify.apiToken = ""
+            tokenInput.clear()
+        }
     }
 
     ColumnLayout {
@@ -42,7 +44,7 @@ ApplicationWindow {
                 Label { text: "Private, self-hosted notifications"; color: GoreeTokens.softText }
             }
             Item { Layout.fillWidth: true }
-            Button { text: "Refresh"; enabled: root.connected; onClicked: notify.refresh() }
+            Button { text: "Reconnect"; enabled: root.connected; onClicked: notify.refresh() }
         }
 
         Rectangle {
@@ -107,7 +109,7 @@ ApplicationWindow {
                         text: root.connected ? "Disconnect" : "Connect"
                         enabled: root.connected || (serverInput.text.length > 0 && tokenInput.text.length > 0 && topicInput.text.length > 0)
                         onClicked: {
-                            if (root.connected) { root.connected = false; notify.apiToken = ""; tokenInput.clear() }
+                            if (root.connected) { root.connected = false; notify.stop(); notify.apiToken = ""; tokenInput.clear() }
                             else { notify.serverUrl = serverInput.text; notify.topic = topicInput.text; notify.apiToken = tokenInput.text; root.connected = true; notify.refresh() }
                         }
                     }

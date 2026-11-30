@@ -27,6 +27,7 @@ import com.goreecloud.ui.material3.GoreeCloudExpressiveTheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.collect
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -81,31 +82,42 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
         token.isNotBlank() && Regex("^[A-Za-z0-9_-]{1,64}$").matches(topic)
     val ready = connected && valid
 
-    // Poll only while the UI is STARTED; never retain a credential or keep
-    // polling while the app is backgrounded. This is not push delivery.
+    // Live subscription while STARTED. Keep only bounded session memory.
     val foregroundAlerts by rememberUpdatedState(alertsEnabled)
     LaunchedEffect(server, token, topic, ready, lifecycle) {
         messages = emptyList()
-        if (!ready) {
-            return@LaunchedEffect
-        }
+        if (!ready) return@LaunchedEffect
+        val seen = LinkedHashSet<String>()
+        var cursor = "10m"
+        val sessionStart = java.time.Instant.now().epochSecond
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            var initial = true
-            var lastId: String? = null
+            var retry = 1000L
             while (isActive) {
-                runCatching { NotifyApi.history(server, token, topic) }
-                    .onSuccess { updated ->
-                        if (foregroundAlerts && !initial && updated.isNotEmpty() &&
-                            updated.first().id != lastId) {
-                            onNewMessage() // generic preview only, no private topic
+                try {
+                    NotifyApi.stream(server, token, topic, cursor).collect { event ->
+                        if (event.open) {
+                            status = if (event.truncated) "Connected · older history truncated" else "Live connection"
                         }
-                        initial = false
-                        lastId = updated.firstOrNull()?.id
-                        messages = updated
-                        status = "Connected to #$topic"
+                        event.notice?.let { notice ->
+                            retry = 1000L
+                            cursor = notice.id
+                            if (seen.add(notice.id)) {
+                                if (seen.size > 2048) seen.remove(seen.first())
+                                messages = (listOf(notice) + messages).take(50)
+                                if (foregroundAlerts && java.time.Instant.parse(notice.createdAt).epochSecond > sessionStart) {
+                                    onNewMessage()
+                                }
+                            }
+                        }
                     }
-                    .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; status = "Connection problem; check server and access" }
-                delay(15_000)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    // Never put exception contents (URLs, topics, credentials) in the UI.
+                }
+                status = "Disconnected · reconnecting"
+                delay(retry)
+                retry = (retry * 2).coerceAtMost(30_000L)
             }
         }
     }
@@ -202,7 +214,7 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
             if (!ready) {
                 Text("Enter your HTTPS ntfy server, access token and topic, then connect.")
             } else if (messages.isEmpty()) {
-                Text("No cached messages in the last 10 minutes.")
+                Text("Waiting for notifications.")
             } else {
                 messages.forEach { notice ->
                     ElevatedCard(Modifier.fillMaxWidth()) {

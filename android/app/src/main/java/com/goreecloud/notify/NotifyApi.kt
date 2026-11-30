@@ -2,6 +2,12 @@ package com.goreecloud.notify
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.launch
+import java.io.InputStream
+import java.io.BufferedInputStream
+import java.net.URLEncoder
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
@@ -64,6 +70,57 @@ object NotifyApi {
             setRequestProperty("Authorization", "Bearer $token")
             setRequestProperty("Accept", "application/json")
         }
+    }
+
+    internal fun readFrame(input: InputStream): String? {
+        val buffer = ByteArrayOutputStream()
+        while (true) {
+            val b = input.read()
+            if (b == -1) {
+                require(buffer.size() == 0) { "Incomplete stream frame" }
+                return null
+            }
+            if (b == 10) return buffer.toString(StandardCharsets.UTF_8.name()).trimEnd('\r')
+            require(buffer.size() < 65536) { "Stream frame exceeded limit" }
+            buffer.write(b)
+        }
+    }
+
+    data class StreamEvent(val notice: Notice? = null, val open: Boolean = false, val truncated: Boolean = false)
+
+    // The connection belongs to the collection. Cancellation disconnects it,
+    // including when the activity leaves STARTED or the user disconnects.
+    fun stream(server: String, token: String, topic: String, since: String) = callbackFlow {
+        require(since == "10m" || Regex("^[A-Za-z0-9_-]{1,64}$").matches(since))
+        val connection = connect(server, token, topic,
+            "/$topic/json?since=" + URLEncoder.encode(since, "UTF-8"), "GET")
+        connection.readTimeout = 90_000
+        val worker = launch(Dispatchers.IO) {
+            try {
+                require(connection.responseCode == 200) { "Subscription rejected" }
+                send(StreamEvent(open = true, truncated = connection.getHeaderField("X-Messages-Truncated") == "1"))
+                BufferedInputStream(connection.inputStream).use { input ->
+                    while (true) {
+                        val line = readFrame(input) ?: break
+                        if (line.isBlank()) continue
+                        val item = JSONObject(line)
+                        if (item.optString("event") != "message" || item.optString("topic") != topic) continue
+                        val id = item.optString("id")
+                        if (!Regex("^[A-Za-z0-9_-]{1,64}$").matches(id)) continue
+                        val time = item.optLong("time", -1)
+                        if (time !in 0..253402300799L) continue
+                        send(StreamEvent(Notice(id, item.optString("title"), item.optString("message"),
+                            item.optInt("priority", 3).coerceIn(1, 5), java.time.Instant.ofEpochSecond(time).toString())))
+                    }
+                }
+                close()
+            } catch (e: Exception) {
+                close(e)
+            } finally {
+                connection.disconnect()
+            }
+        }
+        awaitClose { worker.cancel(); connection.disconnect() }
     }
 
     suspend fun history(server: String, token: String, topic: String): List<Notice> =

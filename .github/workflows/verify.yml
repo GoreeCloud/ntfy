@@ -26,6 +26,18 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - run: ./gradlew :app:testDebugUnitTest :app:assembleDebug --no-daemon
         working-directory: android
+      - name: Preserve debug APK and checksum
+        run: |
+          cd android/app/build/outputs/apk/debug
+          sha256sum app-debug.apk > SHA256SUMS
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: notify-android-debug
+          path: |
+            android/app/build/outputs/apk/debug/app-debug.apk
+            android/app/build/outputs/apk/debug/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 7
 
   linux:
     name: Qt Quick Linux build
@@ -44,3 +56,16 @@ jobs:
         run: cmake -S linux -B build/linux -DCMAKE_BUILD_TYPE=Release
       - name: Compile native Linux client
         run: cmake --build build/linux --parallel 2
+      - name: Package Linux installation tree (requires Qt runtime)
+        run: |
+          cmake --install build/linux --prefix "$PWD/stage"
+          tar -C stage -czf notify-linux-x86_64.tar.gz .
+          sha256sum notify-linux-x86_64.tar.gz > SHA256SUMS
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: notify-linux-x86_64
+          path: |
+            notify-linux-x86_64.tar.gz
+            SHA256SUMS
+          if-no-files-found: error
+          retention-days: 7

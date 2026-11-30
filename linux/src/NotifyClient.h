@@ -6,6 +6,11 @@
 #include <QString>
 #include <QUrl>
 #include <QVariantList>
+#include <QPointer>
+#include <QNetworkReply>
+#include <QTimer>
+#include <QSet>
+#include <QQueue>
 
 class NotifyClient final : public QObject {
     Q_OBJECT
@@ -32,6 +37,7 @@ public:
     void setTopic(const QString &value);
 
     Q_INVOKABLE void refresh();
+    Q_INVOKABLE void stop();
     Q_INVOKABLE void publish(const QString &title, const QString &body, int priority);
 
 signals:
@@ -53,9 +59,15 @@ private:
     QString m_status = QStringLiteral("Enter your server URL and token");
     QVariantList m_messages;
     QNetworkAccessManager m_network;
-    bool m_loading = false;
+    QPointer<QNetworkReply> m_stream;
+    QTimer m_retry;
+    QByteArray m_frame;
+    QSet<QString> m_seen;
+    QQueue<QString> m_seenOrder;
+    int m_retryMs = 1000;
+    qint64 m_sessionStart = 0;
+    bool m_active = false;
     bool m_desktopAlertsEnabled = false;
-    bool m_hasBaseline = false;
     QString m_lastSeenId;
     quint64 m_configurationEpoch = 0;
 };

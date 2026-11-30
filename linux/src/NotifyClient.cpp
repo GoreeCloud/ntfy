@@ -11,18 +11,34 @@
 #include <QRegularExpression>
 #include <QSharedPointer>
 #include <QSet>
+#include <QDateTime>
 
-NotifyClient::NotifyClient(QObject *parent) : QObject(parent) {}
+NotifyClient::NotifyClient(QObject *parent) : QObject(parent) {
+    m_retry.setSingleShot(true);
+    connect(&m_retry, &QTimer::timeout, this, &NotifyClient::refresh);
+}
 
-void NotifyClient::resetConnectionState() {
+void NotifyClient::stop() {
+    m_active = false;
     ++m_configurationEpoch;
-    m_hasBaseline = false;
+    m_retry.stop();
+    if (m_stream) {
+        auto reply = m_stream;
+        m_stream.clear();
+        reply->abort();
+    }
+    m_frame.clear();
+    m_seen.clear();
+    m_seenOrder.clear();
     m_lastSeenId.clear();
-    m_loading = false;
+    m_sessionStart = 0;
+    m_retryMs = 1000;
     m_messages.clear();
     setStatus(QStringLiteral("Disconnected"));
     emit messagesChanged();
 }
+
+void NotifyClient::resetConnectionState() { stop(); }
 void NotifyClient::setServerUrl(const QString &value) {
     const auto cleaned = value.trimmed();
     if (m_serverUrl == cleaned) return;
@@ -105,76 +121,81 @@ QNetworkRequest NotifyClient::makeRequest(const QString &suffix) const {
 }
 
 void NotifyClient::refresh() {
-    if (m_loading || !ready()) return;
-    m_loading = true;
-    QNetworkRequest request = makeRequest(QStringLiteral("/"));
-    // Set the query separately: QUrl::setPath encodes a literal '?'.
+    if (m_stream || !ready()) return;
+    m_active = true;
+    m_retry.stop();
+    if (!m_sessionStart) m_sessionStart = QDateTime::currentSecsSinceEpoch();
+    auto request = makeRequest(QStringLiteral("/") + m_topic + QStringLiteral("/json"));
     QUrl url = request.url();
-    url.setPath(QStringLiteral("/") + m_topic + QStringLiteral("/json"));
-    url.setQuery(QStringLiteral("poll=1&since=10m"));
+    url.setQuery(QStringLiteral("since=") + (m_lastSeenId.isEmpty() ? QStringLiteral("10m") : m_lastSeenId));
     request.setUrl(url);
+    request.setTransferTimeout(90000);
     const quint64 epoch = m_configurationEpoch;
     auto *reply = m_network.get(request);
-    // Keep untrusted server responses below 1 MiB, even if a misconfigured
-    // server ignores ?limit=50 and sends arbitrary JSON.
-    const auto payload = QSharedPointer<QByteArray>::create();
+    m_stream = reply;
     reply->setReadBufferSize(16384);
-    connect(reply, &QIODevice::readyRead, this, [reply, payload]() {
-        if (payload->size() + reply->bytesAvailable() > (1 << 20)) {
-            reply->abort();
-            return;
+    m_frame.clear();
+    connect(reply, &QIODevice::readyRead, this, [this, reply, epoch]() {
+        if (epoch != m_configurationEpoch || reply != m_stream) return;
+        if (reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() != 200) {
+            reply->readAll(); return;
         }
-        payload->append(reply->readAll());
-    });
-    connect(reply, &QNetworkReply::finished, this, [this, reply, epoch, payload]() {
-        if (epoch != m_configurationEpoch) {
-            reply->deleteLater();
-            return;
-        }
-        m_loading = false;
-        const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-        const QByteArray tail = reply->readAll();
-        const bool bounded = payload->size() + tail.size() <= (1 << 20);
-        if (bounded) payload->append(tail);
-        const bool ok = bounded && reply->error() == QNetworkReply::NoError && status == 200;
-        reply->deleteLater();
-        if (!ok) {
-            setStatus(QStringLiteral("Could not load notifications (HTTP %1)").arg(status));
-            return;
-        }
-        QVariantList next;
-        QSet<QString> ids;
-        for (const auto &line : payload->split('\n')) {
-            if (line.trimmed().isEmpty()) continue;
-            QJsonParseError error;
-            const auto document = QJsonDocument::fromJson(line, &error);
-            if (error.error != QJsonParseError::NoError || !document.isObject()) {
-                setStatus(QStringLiteral("Unexpected server response")); return;
+        while (reply->bytesAvailable()) {
+            const auto chunk = reply->read(16384);
+            if (chunk.isEmpty()) break;
+            for (char byte : chunk) {
+                if (byte != '\n') {
+                    if (m_frame.size() >= 65536) { reply->abort(); return; }
+                    m_frame.append(byte);
+                    continue;
+                }
+                const auto line = m_frame.trimmed();
+                m_frame.clear();
+                if (line.isEmpty()) continue;
+                QJsonParseError error;
+                const auto document = QJsonDocument::fromJson(line, &error);
+                if (error.error != QJsonParseError::NoError || !document.isObject()) { reply->abort(); return; }
+                const auto item = document.object();
+                const auto event = item.value(QStringLiteral("event")).toString();
+                if (event == QStringLiteral("open")) {
+                    setStatus(reply->rawHeader("X-Messages-Truncated") == "1" ?
+                        QStringLiteral("Live · older history truncated") : QStringLiteral("Live connection"));
+                    continue;
+                }
+                if (event != QStringLiteral("message") || item.value(QStringLiteral("topic")).toString() != m_topic) continue;
+                const auto id = item.value(QStringLiteral("id")).toString();
+                static const QRegularExpression idRe(QStringLiteral("^[A-Za-z0-9_-]{1,64}$"));
+                if (!idRe.match(id).hasMatch()) continue;
+                m_lastSeenId = id;
+                m_retryMs = 1000;
+                if (m_seen.contains(id)) continue;
+                m_seen.insert(id);
+                m_seenOrder.enqueue(id);
+                if (m_seenOrder.size() > 2048) m_seen.remove(m_seenOrder.dequeue());
+                m_messages.prepend(QVariantMap{{QStringLiteral("id"), id},
+                    {QStringLiteral("title"), item.value(QStringLiteral("title")).toString()},
+                    {QStringLiteral("body"), item.value(QStringLiteral("message")).toString()},
+                    {QStringLiteral("priority"), qBound(1, item.value(QStringLiteral("priority")).toInt(3), 5)}});
+                if (m_messages.size() > 50) m_messages.removeLast();
+                emit messagesChanged();
+                if (m_desktopAlertsEnabled && item.value(QStringLiteral("time")).toInteger() > m_sessionStart)
+                    notifyDesktop();
             }
-            const auto item = document.object();
-            const auto id = item.value(QStringLiteral("id")).toString();
-            if (item.value(QStringLiteral("event")).toString() != QStringLiteral("message") ||
-                item.value(QStringLiteral("topic")).toString() != m_topic || id.isEmpty() || ids.contains(id)) continue;
-            ids.insert(id);
-            next.prepend(QVariantMap{{QStringLiteral("id"), id},
-                {QStringLiteral("title"), item.value(QStringLiteral("title")).toString()},
-                {QStringLiteral("body"), item.value(QStringLiteral("message")).toString()},
-                {QStringLiteral("priority"), item.value(QStringLiteral("priority")).toInt(3)}});
-            if (next.size() > 50) next.removeLast();
         }
-        const QString newest = next.isEmpty() ? QString() : next.first().toMap().value(QStringLiteral("id")).toString();
-        // First successful response is the baseline, not a "new alert".
-        // Subsequent refreshes compare the latest server-supplied ID.
-        const bool fresh = m_hasBaseline && !newest.isEmpty() && newest != m_lastSeenId;
-        m_hasBaseline = true;
-        m_lastSeenId = newest;
-        m_messages = next;
-        emit messagesChanged();
-        if (fresh && m_desktopAlertsEnabled) notifyDesktop();
-        setStatus(QStringLiteral("Connected · showing latest topic notifications"));
+    });
+    connect(reply, &QNetworkReply::finished, this, [this, reply, epoch]() {
+        if (epoch == m_configurationEpoch && reply == m_stream) {
+            m_stream.clear();
+            m_frame.clear();
+            if (m_active) {
+                setStatus(QStringLiteral("Disconnected · reconnecting"));
+                m_retry.start(m_retryMs);
+                m_retryMs = qMin(30000, m_retryMs * 2);
+            }
+        }
+        reply->deleteLater();
     });
 }
-
 void NotifyClient::publish(const QString &title, const QString &body, int priority) {
     if (!ready()) return;
     if (body.trimmed().isEmpty() || body.size() > 4096 || title.size() > 160 ||
@@ -205,6 +226,5 @@ void NotifyClient::publish(const QString &title, const QString &body, int priori
             return;
         }
         setStatus(QStringLiteral("Notification published"));
-        refresh();
     });
 }
