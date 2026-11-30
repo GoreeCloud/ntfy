@@ -16,8 +16,7 @@ import urllib.parse
 TOKEN = "Bearer synthetic-fixture-token"
 
 
-def main():
-    executable = pathlib.Path(sys.argv[1]).resolve(strict=True)
+def run_fixture(run_client):
     with tempfile.TemporaryDirectory(prefix="notify-native-tls-") as directory:
         root = pathlib.Path(directory)
         cert, key = root / "fixture.pem", root / "fixture.key"
@@ -138,23 +137,36 @@ def main():
                 self.wfile.write(b"{}")
                 self.wfile.flush()
 
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(cert, key)
+
         class Server(http.server.ThreadingHTTPServer):
             daemon_threads = True
 
+            def handle_error(self, request, client_address):
+                with lock:
+                    failures.append("fixture request handling failed")
+
+            # Keep TLS negotiation out of the accepting thread. A stalled client
+            # must not prevent shutdown or other connections from being accepted.
+            def process_request_thread(self, request, client_address):
+                try:
+                    request.settimeout(5)
+                    with context.wrap_socket(request, server_side=True) as secured:
+                        secured.settimeout(10)
+                        super().process_request_thread(secured, client_address)
+                except (OSError, ssl.SSLError):
+                    request.close()
+
         with Server(("127.0.0.1", 0), Handler) as server:
-            context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-            context.load_cert_chain(cert, key)
-            server.socket = context.wrap_socket(server.socket, server_side=True)
             worker = threading.Thread(target=server.serve_forever, daemon=True)
             worker.start()
             try:
                 for mode in ("untrusted", "wrong-host"):
-                    subprocess.run([str(executable), mode, str(server.server_port), str(cert)],
-                                   check=True, timeout=8)
+                    run_client(mode, server.server_port, cert)
                     with lock:
                         assert state["requests"] == 0, "HTTP request reached server after TLS rejection"
-                subprocess.run([str(executable), "trusted", str(server.server_port), str(cert)],
-                               check=True, timeout=22)
+                run_client("trusted", server.server_port, cert)
                 with lock:
                     assert not failures, failures
                     assert state["alpha_initial"] >= 1 and state["alpha_resume"] >= 1
@@ -167,6 +179,13 @@ def main():
                 finish.set()
                 server.shutdown()
                 worker.join(timeout=5)
+
+
+def main():
+    executable = pathlib.Path(sys.argv[1]).resolve(strict=True)
+    run_fixture(lambda mode, port, cert: subprocess.run(
+        [str(executable), mode, str(port), str(cert)], check=True,
+        timeout=22 if mode == "trusted" else 8))
 
 
 if __name__ == "__main__":

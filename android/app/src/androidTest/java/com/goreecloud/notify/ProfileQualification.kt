@@ -8,8 +8,10 @@ import java.security.KeyStore
 import java.util.UUID
 
 class ProfileQualification : Instrumentation() {
+    private var options = Bundle()
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
+        options = arguments ?: Bundle()
         start()
     }
 
@@ -19,6 +21,15 @@ class ProfileQualification : Instrumentation() {
         if (context.packageName != "com.goreecloud.notify.preview") {
             result.putString("stream", "REFUSED: qualification requires Preview package")
             finish(Activity.RESULT_CANCELED, result)
+            return
+        }
+        options.getString("fixtureMode")?.let { mode ->
+            val ok = runCatching {
+                TlsQualification.verify(mode, options.getString("fixturePort")!!.toInt(),
+                    options.getString("fixtureCertificate") ?: "")
+            }.isSuccess
+            result.putString("stream", if (ok) "PASS: Android native TLS $mode" else "FAIL: Android native TLS $mode")
+            finish(if (ok) Activity.RESULT_OK else Activity.RESULT_CANCELED, result)
             return
         }
         val slot = "qualification-" + UUID.randomUUID().toString().replace("-", "")
