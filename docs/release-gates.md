@@ -38,3 +38,5 @@ Owner source observed on 2026-11-30. These pins identify reviewed upstream state
 ## Promotion rule
 
 Do not mark Stable until relevant product-specific gates are verified and remaining MIPS dependencies are resolved or explicitly accepted by the founder under the authoritative governance. A successful synthetic test, CI, merge or installed Preview is not evidence of deployed MIPS integration, emergency delivery, long-term background reliability or production readiness.
+
+Android release admission: the source-owned verifier checks the independently approved APK SHA-256, signer certificate, increasing version code, production application ID, min/target SDK, absence of debug/instrumentation, cleartext/backup restrictions and exact permission allowlist. CI signs only a disposable unsigned release with a synthetic key and rejects wrong identity/digest/version and Preview package. No production signer is created or transferred. Passing admission does not authorize installation or release; the earlier original-package signer conflict and independent key recovery remain open.
