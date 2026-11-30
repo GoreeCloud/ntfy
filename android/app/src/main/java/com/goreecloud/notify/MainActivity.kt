@@ -8,6 +8,8 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -17,6 +19,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -25,6 +31,9 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.goreecloud.ui.material3.GoreeCloudExpressiveTheme
+import com.goreecloud.ui.material3.GoreeAccent
+import com.goreecloud.ui.material3.GoreeDestination
+import com.goreecloud.ui.material3.GoreeFloatingNavigationBar
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -36,12 +45,13 @@ import kotlinx.coroutines.flow.collect
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
         val manager = getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(
             NotificationChannel("notify_topics", "Topic activity", NotificationManager.IMPORTANCE_DEFAULT)
         )
         setContent {
-            GoreeCloudExpressiveTheme {
+            GoreeCloudExpressiveTheme(accent = GoreeAccent.Lagoon) {
                 NotifyScreen(onNewMessage = {
                     if (Build.VERSION.SDK_INT < 33 ||
                         ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
@@ -168,139 +178,112 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
         }
     }
 
+    var page by rememberSaveable { mutableStateOf("inbox") }
+    var showFilters by rememberSaveable { mutableStateOf(false) }
+    val destinations = listOf(
+        GoreeDestination("inbox", "Inbox") { Icon(painterResource(R.drawable.gc_bell), null) },
+        GoreeDestination("topics", "Topics") { Icon(painterResource(R.drawable.gc_list), null) },
+        GoreeDestination("compose", "Compose") { Icon(painterResource(R.drawable.gc_plus), null) },
+        GoreeDestination("settings", "Settings") { Icon(painterResource(R.drawable.gc_settings), null) }
+    )
+    BackHandler(page != "inbox") { page = "inbox" }
     Scaffold(
-        topBar = { Surface(tonalElevation = 2.dp) {
-            Column(Modifier.fillMaxWidth().padding(20.dp)) {
-                Text("GoreeCloud Notify", style = MaterialTheme.typography.headlineMedium)
-                Text("Private notifications", style = MaterialTheme.typography.bodySmall)
+        modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)).imePadding(),
+        containerColor = MaterialTheme.colorScheme.background,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        topBar = {
+            Surface(color = MaterialTheme.colorScheme.background) {
+                Column(Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
+                    .padding(horizontal = 20.dp, vertical = 12.dp)) {
+                    Text("GoreeCloud Notify", style = MaterialTheme.typography.titleLarge)
+                    Text(status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 3, overflow = TextOverflow.Ellipsis)
+                }
             }
-        } },
-        bottomBar = { Surface {
-            Text(
-                text = status,
-                modifier = Modifier.fillMaxWidth().padding(12.dp),
-                style = MaterialTheme.typography.bodySmall
-            )
-        } }
+        },
+        bottomBar = {
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                GoreeFloatingNavigationBar(destinations, page, { page = it }, Modifier.widthIn(max = 600.dp))
+            }
+        }
     ) { padding ->
-        Column(
-            Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState())
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Text("Connection", style = MaterialTheme.typography.titleLarge)
-            OutlinedTextField(
-                value = server, onValueChange = { server = it.take(2048) }, enabled = !connected && !profileBusy,
-                label = { Text("HTTPS server URL") },
-                placeholder = { Text("https://notify.example.com") },
-                modifier = Modifier.fillMaxWidth(), singleLine = true
-            )
-            OutlinedTextField(
-                value = token, onValueChange = { token = it.take(256) }, enabled = !connected && !profileBusy,
-                label = { Text("API token (memory only)") },
-                visualTransformation = PasswordVisualTransformation(),
-                modifier = Modifier.fillMaxWidth(), singleLine = true
-            )
-            OutlinedTextField(
-                value = topic, onValueChange = { topic = it.take(600) }, enabled = !connected && !profileBusy,
-                label = { Text("Topics (comma-separated, up to 8)") },
-                modifier = Modifier.fillMaxWidth(), singleLine = true
-            )
-            Button(enabled = !profileBusy && (connected || valid), onClick = {
-                if (connected) {
-                    connected = false
-                    clearSessionDraft()
-                    if (backgroundEnabled) BackgroundSession.stop(context)
-                    token = ""; messages = emptyList(); search = ""; mutedTopics = emptySet(); alertMinimum = 1; alertsEnabled = false; minimumPriority = 1; filterTopic = ""; publishTopic = ""; status = "Disconnected"
-                } else if (backgroundEnabled) {
-                    connected = BackgroundSession.start(context, BackgroundSession.Config(server, token, topic, alertsEnabled, mutedTopics.toSet(), alertMinimum))
-                    status = if (connected) "Starting background subscription" else "Background start blocked · enable notification permission"
-                } else { connected = true; status = "Connecting…" }
-            }) { Text(if (connected) "Disconnect" else "Connect") }
-            Text("Optional encrypted connection profile", style = MaterialTheme.typography.titleMedium)
-            Text("Nothing is saved unless you choose Save. The profile includes server, access token and topics; it is encrypted with the Android Keystore. Loading never connects automatically. Forget removes the local profile, not the server token.",
-                style = MaterialTheme.typography.bodySmall)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(enabled = !connected && !profileBusy && valid, onClick = { profileAction = "save" }) { Text("Save") }
-                OutlinedButton(enabled = !connected && !profileBusy, onClick = { profileAction = "load" }) { Text("Load") }
-                OutlinedButton(enabled = !connected && !profileBusy, onClick = { profileAction = "forget" }) { Text("Forget") }
-            }
-            if (profileAction.isNotEmpty()) {
-                val action = profileAction
-                AlertDialog(onDismissRequest = { profileAction = "" },
-                    title = { Text(when (action) { "save" -> "Save encrypted profile?"; "load" -> "Load saved profile?"; else -> "Forget saved profile?" }) },
-                    text = { Text(when (action) {
-                        "save" -> "Replace any existing local encrypted profile with these connection fields."
-                        "load" -> "Replace the current connection fields without connecting."
-                        else -> "Delete the saved encrypted profile and its key. This does not revoke your server token."
-                    }) },
-                    confirmButton = { TextButton(onClick = {
-                        profileAction = ""
-                        profileBusy = true
-                        val candidate = ConnectionProfile(server, token, topic)
-                        scope.launch {
-                            try {
-                                when (action) {
-                                    "save" -> { withContext(Dispatchers.IO) { profileStore.save(candidate) }; status = "Encrypted profile saved" }
-                                    "load" -> {
-                                        val saved = withContext(Dispatchers.IO) { profileStore.load() }
-                                        server = saved.server; token = saved.token; topic = saved.topics
-                                        status = "Profile loaded · connect manually"
-                                    }
-                                    "forget" -> {
-                                        withContext(Dispatchers.IO) { profileStore.forget() }
-                                        token = ""; status = "Saved profile forgotten"
-                                    }
+        Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding), contentAlignment = Alignment.TopCenter) {
+            key(page) {
+                Column(Modifier.widthIn(max = 720.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    when (page) {
+                        "inbox" -> {
+                            Text("Inbox", style = MaterialTheme.typography.headlineLarge)
+                            Text(if (ready) "${filtered.size} of ${messages.size} recent notifications" else "Private notifications, in one place.",
+                                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            if (ready) {
+                                Button(onClick = { page = "compose" }, modifier = Modifier.fillMaxWidth()) {
+                                    Icon(painterResource(R.drawable.gc_plus), null)
+                                    Spacer(Modifier.width(8.dp)); Text("New notification")
                                 }
-                            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
-                            catch (_: Exception) { status = "Profile operation failed · no plaintext fallback" }
-                            finally { profileBusy = false }
+                                OutlinedButton(onClick = { showFilters = !showFilters }) {
+                                    Text(if (showFilters) "Hide filters" else "Search and filter")
+                                }
+                                if (showFilters) {
+            OutlinedTextField(value = search, onValueChange = { search = it.take(160) },
+                label = { Text("Search inbox") }, singleLine = true,
+                modifier = Modifier.fillMaxWidth())
+            TopicSelector("Filter topic", subscribed, filterTopic, ready, true) { filterTopic = it }
+            Text("Minimum priority: $minimumPriority")
+            Slider(value = minimumPriority.toFloat(), onValueChange = { minimumPriority = it.toInt() },
+                valueRange = 1f..5f, steps = 3)
+            OutlinedButton(onClick = { search = ""; minimumPriority = 1; filterTopic = "" }) { Text("Clear filters") }
+
+                                }
+                            }
+            if (!ready) {
+                NotifyEmptyState("Your inbox is ready", "Connect to your private notification server to start receiving messages.", R.drawable.gc_bell) { Button(onClick = { page = "settings" }) { Text("Set up connection") } }
+            } else if (messages.isEmpty()) {
+                NotifyEmptyState("All caught up", "New notifications will appear here as they arrive.", R.drawable.gc_bell) {}
+            } else if (filtered.isEmpty()) {
+                NotifyEmptyState("No matching notifications", "Try clearing the search or filters.", R.drawable.gc_list) { TextButton(onClick = { search = ""; filterTopic = ""; minimumPriority = 1 }) { Text("Clear filters") } }
+            } else {
+                filtered.forEach { notice ->
+                    Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("#${notice.topic} · Priority ${notice.priority}", style = MaterialTheme.typography.labelMedium)
+                            if (notice.title.isNotBlank()) {
+                                Text(notice.title, style = MaterialTheme.typography.titleMedium)
+                            }
+                            Text(notice.body, style = MaterialTheme.typography.bodyMedium)
+                            Text(notice.createdAt, style = MaterialTheme.typography.labelSmall)
                         }
-                    }) { Text("Confirm") } },
-                    dismissButton = { TextButton(onClick = { profileAction = "" }) { Text("Cancel") } })
-            }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("Generic OS alerts (this session only)")
-                Switch(
-                    checked = alertsEnabled,
-                    onCheckedChange = { alertsEnabled = it }, enabled = !connected || !backgroundEnabled
-                )
-            }
-            Text(
-                "Off by default. No topic, title, " +
-                    "message or token appears in OS notifications.",
-                style = MaterialTheme.typography.bodySmall
-            )
-            if (alertsEnabled) {
-                Text("Alert minimum priority: $alertMinimum")
-                Slider(value = alertMinimum.toFloat(), onValueChange = { alertMinimum = it.toInt() },
-                    valueRange = 1f..5f, steps = 3, enabled = !connected || !backgroundEnabled)
-                subscribed.forEach { name ->
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("Mute #$name", Modifier.weight(1f))
-                        Switch(checked = name in mutedTopics, enabled = !connected || !backgroundEnabled,
-                            onCheckedChange = { mutedTopics = if (it) mutedTopics + name else mutedTopics - name })
                     }
                 }
-                Text("Muted or low-priority messages remain in the inbox. Background policy is fixed until disconnect.",
-                    style = MaterialTheme.typography.bodySmall)
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("Keep receiving in background", Modifier.weight(1f))
-                Switch(checked = backgroundEnabled, enabled = !connected,
-                    onCheckedChange = { backgroundEnabled = it })
-            }
-            Text("Optional session-only service. Requires visible Android notification permission; " +
-                "stop via Disconnect in the app or ongoing notification. No restart after reboot or process death.",
-                style = MaterialTheme.typography.bodySmall)
-            OutlinedButton(onClick = {
-                if (Build.VERSION.SDK_INT >= 33) {
-                    permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                } else status = "OS notification permission is available"
-            }) { Text("Manage Android notification permission") }
-
-            HorizontalDivider()
-            Text("Publish", style = MaterialTheme.typography.titleLarge)
+                        }
+                        "topics" -> {
+                            Text("Topics", style = MaterialTheme.typography.headlineLarge)
+                            Text("Manage your subscription topics.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            NotifyPanel {
+                                Text("Subscribed topics", style = MaterialTheme.typography.titleMedium)
+                                if (subscribed.isEmpty()) Text("Enter valid topic names in Settings.")
+                                subscribed.forEach { name ->
+                                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(painterResource(R.drawable.gc_bell), null, tint = MaterialTheme.colorScheme.primary)
+                                        Spacer(Modifier.width(12.dp))
+                                        Text("#$name", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+                                    }
+                                }
+                                OutlinedButton(onClick = { page = "settings" }, modifier = Modifier.fillMaxWidth()) {
+                                    Text(if (connected) "Connection settings" else "Edit topics")
+                                }
+                            }
+                            Text("Topic names are private to your session. Disconnect before editing subscriptions.", style = MaterialTheme.typography.bodySmall)
+                        }
+                        "compose" -> {
+                            Text("Compose", style = MaterialTheme.typography.headlineLarge)
+                            if (!ready) {
+                                NotifyEmptyState("Connect to publish", "Choose your server and topics before sending a notification.", R.drawable.gc_plus) {
+                                    Button(onClick = { page = "settings" }) { Text("Set up connection") }
+                                }
+                            } else {
+                                NotifyPanel {
             TopicSelector("Publish to", subscribed, publishTopic, !sending && ready, false) { publishTopic = it }
             OutlinedTextField(
                 value = title, onValueChange = { title = it.take(160) }, enabled = ready && !sending,
@@ -342,32 +325,134 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
             ) { Text(if (sending) "Publishing…" else "Publish notification") }
 
             if (publishStatus.isNotEmpty()) Text(publishStatus, style = MaterialTheme.typography.bodySmall)
-            HorizontalDivider()
-            Text("Inbox · ${filtered.size} of ${messages.size} recent", style = MaterialTheme.typography.titleLarge)
-            OutlinedTextField(value = search, onValueChange = { search = it.take(160) },
-                label = { Text("Search inbox") }, singleLine = true,
-                modifier = Modifier.fillMaxWidth())
-            TopicSelector("Filter topic", subscribed, filterTopic, ready, true) { filterTopic = it }
-            Text("Minimum priority: $minimumPriority")
-            Slider(value = minimumPriority.toFloat(), onValueChange = { minimumPriority = it.toInt() },
-                valueRange = 1f..5f, steps = 3)
-            OutlinedButton(onClick = { search = ""; minimumPriority = 1; filterTopic = "" }) { Text("Clear filters") }
-            if (!ready) {
-                Text("Enter your HTTPS ntfy server, access token and topic, then connect.")
-            } else if (messages.isEmpty()) {
-                Text("Waiting for notifications.")
-            } else if (filtered.isEmpty()) {
-                Text("No messages match these filters.")
-            } else {
-                filtered.forEach { notice ->
-                    ElevatedCard(Modifier.fillMaxWidth()) {
-                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text("#${notice.topic} · Priority ${notice.priority}", style = MaterialTheme.typography.labelMedium)
-                            if (notice.title.isNotBlank()) {
-                                Text(notice.title, style = MaterialTheme.typography.titleMedium)
+
+                                }
                             }
-                            Text(notice.body, style = MaterialTheme.typography.bodyMedium)
-                            Text(notice.createdAt, style = MaterialTheme.typography.labelSmall)
+                        }
+                        else -> {
+                            Text("Settings", style = MaterialTheme.typography.headlineLarge)
+                            Text("Connection, privacy and delivery.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            NotifyPanel {
+            Text("Connection", style = MaterialTheme.typography.titleMedium)
+            OutlinedTextField(
+                value = server, onValueChange = { server = it.take(2048) }, enabled = !connected && !profileBusy,
+                label = { Text("HTTPS server URL") },
+                placeholder = { Text("https://ntfy.goreecloud.com") },
+                modifier = Modifier.fillMaxWidth(), singleLine = true
+            )
+            OutlinedTextField(
+                value = token, onValueChange = { token = it.take(256) }, enabled = !connected && !profileBusy,
+                label = { Text("Access token (memory only)") },
+                visualTransformation = PasswordVisualTransformation(),
+                modifier = Modifier.fillMaxWidth(), singleLine = true
+            )
+            OutlinedTextField(
+                value = topic, onValueChange = { topic = it.take(600) }, enabled = !connected && !profileBusy,
+                label = { Text("Topics (comma-separated, up to 8)") },
+                modifier = Modifier.fillMaxWidth(), singleLine = true
+            )
+            Button(modifier = Modifier.fillMaxWidth(), enabled = !profileBusy && (connected || valid), onClick = {
+                if (connected) {
+                    connected = false
+                    clearSessionDraft()
+                    if (backgroundEnabled) BackgroundSession.stop(context)
+                    token = ""; messages = emptyList(); search = ""; mutedTopics = emptySet(); alertMinimum = 1; alertsEnabled = false; minimumPriority = 1; filterTopic = ""; publishTopic = ""; status = "Disconnected"
+                } else if (backgroundEnabled) {
+                    connected = BackgroundSession.start(context, BackgroundSession.Config(server, token, topic, alertsEnabled, mutedTopics.toSet(), alertMinimum))
+                    status = if (connected) "Starting background subscription" else "Background start blocked · enable notification permission"
+                } else { connected = true; status = "Connecting…" }
+            }) { Text(if (connected) "Disconnect" else "Connect") }
+
+                            }
+                            NotifyPanel {
+            Text("Saved connection", style = MaterialTheme.typography.titleMedium)
+            Text("Save an encrypted local profile for next time. Loading never connects automatically. Forget removes the saved profile, not the server token.",
+                style = MaterialTheme.typography.bodySmall)
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                OutlinedButton(modifier = Modifier.fillMaxWidth(), enabled = !connected && !profileBusy && valid, onClick = { profileAction = "save" }) { Text("Save") }
+                OutlinedButton(modifier = Modifier.fillMaxWidth(), enabled = !connected && !profileBusy, onClick = { profileAction = "load" }) { Text("Load") }
+                OutlinedButton(modifier = Modifier.fillMaxWidth(), enabled = !connected && !profileBusy, onClick = { profileAction = "forget" }) { Text("Forget") }
+            }
+            if (profileAction.isNotEmpty()) {
+                val action = profileAction
+                AlertDialog(onDismissRequest = { profileAction = "" },
+                    title = { Text(when (action) { "save" -> "Save encrypted profile?"; "load" -> "Load saved profile?"; else -> "Forget saved profile?" }) },
+                    text = { Text(when (action) {
+                        "save" -> "Replace any existing local encrypted profile with these connection fields."
+                        "load" -> "Replace the current connection fields without connecting."
+                        else -> "Delete the saved encrypted profile and its key. This does not revoke your server token."
+                    }) },
+                    confirmButton = { TextButton(onClick = {
+                        profileAction = ""
+                        profileBusy = true
+                        val candidate = ConnectionProfile(server, token, topic)
+                        scope.launch {
+                            try {
+                                when (action) {
+                                    "save" -> { withContext(Dispatchers.IO) { profileStore.save(candidate) }; status = "Encrypted profile saved" }
+                                    "load" -> {
+                                        val saved = withContext(Dispatchers.IO) { profileStore.load() }
+                                        server = saved.server; token = saved.token; topic = saved.topics
+                                        status = "Profile loaded · connect manually"
+                                    }
+                                    "forget" -> {
+                                        withContext(Dispatchers.IO) { profileStore.forget() }
+                                        token = ""; status = "Saved profile forgotten"
+                                    }
+                                }
+                            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                            catch (_: Exception) { status = "Profile operation failed · no plaintext fallback" }
+                            finally { profileBusy = false }
+                        }
+                    }) { Text("Confirm") } },
+                    dismissButton = { TextButton(onClick = { profileAction = "" }) { Text("Cancel") } })
+            }
+
+                            }
+                            NotifyPanel {
+                                Text("Notifications & privacy", style = MaterialTheme.typography.titleMedium)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("Private OS alerts", Modifier.weight(1f))
+                Switch(
+                    checked = alertsEnabled,
+                    onCheckedChange = { alertsEnabled = it }, enabled = !connected || !backgroundEnabled
+                )
+            }
+            Text(
+                "Off by default. No topic, title, " +
+                    "message or token appears in OS notifications.",
+                style = MaterialTheme.typography.bodySmall
+            )
+            if (alertsEnabled) {
+                Text("Alert minimum priority: $alertMinimum")
+                Slider(value = alertMinimum.toFloat(), onValueChange = { alertMinimum = it.toInt() },
+                    valueRange = 1f..5f, steps = 3, enabled = !connected || !backgroundEnabled)
+                subscribed.forEach { name ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("Mute #$name", Modifier.weight(1f))
+                        Switch(checked = name in mutedTopics, enabled = !connected || !backgroundEnabled,
+                            onCheckedChange = { mutedTopics = if (it) mutedTopics + name else mutedTopics - name })
+                    }
+                }
+                Text("Muted or low-priority messages remain in the inbox. Background policy is fixed until disconnect.",
+                    style = MaterialTheme.typography.bodySmall)
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("Keep receiving in background", Modifier.weight(1f))
+                Switch(checked = backgroundEnabled, enabled = !connected,
+                    onCheckedChange = { backgroundEnabled = it })
+            }
+            Text("Optional session-only service. Requires visible Android notification permission; " +
+                "stop via Disconnect in the app or ongoing notification. No restart after reboot or process death.",
+                style = MaterialTheme.typography.bodySmall)
+            OutlinedButton(onClick = {
+                if (Build.VERSION.SDK_INT >= 33) {
+                    permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                } else status = "OS notification permission is available"
+            }) { Text("Manage Android notification permission") }
+
+
+                            }
                         }
                     }
                 }
@@ -375,6 +460,31 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
         }
     }
 }
+
+@Composable
+private fun NotifyPanel(content: @Composable ColumnScope.() -> Unit) {
+    Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
+    }
+}
+
+@Composable
+private fun NotifyEmptyState(title: String, description: String, glyph: Int, action: @Composable () -> Unit) {
+    Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+        Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            Surface(shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.primaryContainer) {
+                Icon(painterResource(glyph), null, Modifier.padding(20.dp).size(32.dp),
+                    tint = MaterialTheme.colorScheme.onPrimaryContainer)
+            }
+            Text(title, style = MaterialTheme.typography.titleLarge)
+            Text(description, style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+            action()
+        }
+    }
+}
+
 
 
 @Composable
