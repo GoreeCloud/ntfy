@@ -71,6 +71,7 @@ private fun paletteScheme(t: Map<String, Long>, dark: Boolean): ColorScheme {
  * preferences by the consuming application. No storage, network or tracking here.
  */
 @Composable
+@Suppress("UNUSED_PARAMETER")
 fun GoreeCloudExpressiveTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     accent: GoreeAccent = GoreeAccent.Iris,
@@ -98,7 +99,7 @@ fun GoreeCloudExpressiveTheme(
             colorScheme = scheme,
             typography = Typography(),
             shapes = GoreeShapes,
-            motionScheme = if (reduceMotion) MotionScheme.standard() else MotionScheme.expressive(),
+            // Compatibility: 1.4.0 does not expose the upstream MotionScheme API.
             content = content
         )
     }
