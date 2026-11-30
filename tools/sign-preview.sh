@@ -34,7 +34,7 @@ done
 tmp=$(mktemp -d -- "$(dirname "$output")/.preview-sign.XXXXXX")
 trap 'rm -rf -- "$tmp"' EXIT
 "$sdk/apksigner" sign --ks "$key" --ks-key-alias notify-preview \
-    --ks-pass "file:$pass" --key-pass "file:$pass" --out "$tmp/signed.apk" "$input"
+    --ks-pass "file:$pass" --out "$tmp/signed.apk" "$input"
 "$sdk/apksigner" verify --print-certs "$tmp/signed.apk"
 # Atomic no-clobber publication on the same filesystem.
 ln -- "$tmp/signed.apk" "$output"
