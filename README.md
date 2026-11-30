@@ -56,3 +56,7 @@ python3 tools/linux-preview-install.py --root "$NOTIFY_INSTALL_ROOT" launch --qt
 ```
 
 Install updates beside the old version, activate using the exact previous digest, roll back by activating the retained old digest, and remove only inactive versions. Launch verifies managed file hashes and requires explicitly selected Qt 6.12.0; the installation is not a system package or a sandbox for untrusted executables. Keep the trusted archive checksum separately; the local manifest is not a signature. Do not run as root. The installer does not create a desktop-menu entry or remove user profile data.
+
+### Sign in
+
+Username and password are the default authentication method. The prefilled GoreeCloud HTTPS ntfy origin is editable; no connection occurs until the user explicitly signs in. Access token remains an alternative. Both subscribe and publish use the selected authentication method over verified HTTPS; redirects are refused, and rejected topics stop retrying. Existing token profiles still load. Saving credentials is explicit and uses Android Keystore or Linux Secret Service; forgetting a local profile does not change the server password or revoke server tokens. Password mode uses HTTP Basic authentication, not GoreeCloud Identity SSO. Use a scoped token when least privilege is preferable. No real credentials are required for the isolated test suites.

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QNetworkAccessManager>
+#include "NotifyCredential.h"
 #include <QNetworkRequest>
 #include <QObject>
 #include <QString>
@@ -50,6 +51,8 @@ public:
 
     Q_INVOKABLE QVariantList filterMessages(const QString &query, int minimumPriority, const QVariantList &source, const QString &topicFilter = QString()) const;
     Q_INVOKABLE QStringList topics(const QString &value) const;
+    Q_INVOKABLE QString basicCredential(const QString &user, const QString &password) const { return NotifyCredential::basic(user, password); }
+    Q_INVOKABLE QStringList basicParts(const QString &value) const { return NotifyCredential::parts(value); }
     Q_INVOKABLE bool validConnection(const QString &server, const QString &token, const QString &topicList) const;
     Q_INVOKABLE void refresh();
     Q_INVOKABLE void stop();
@@ -84,10 +87,10 @@ private:
     void resetConnectionState();
     QNetworkRequest makeRequest(const QString &suffix) const;
 
-    QString m_serverUrl = QStringLiteral("https://notify.example.com");
+    QString m_serverUrl = QStringLiteral("https://ntfy.goreecloud.com");
     QString m_apiToken;
     QString m_topic = QStringLiteral("general");
-    QString m_status = QStringLiteral("Enter your server URL and token");
+    QString m_status = QStringLiteral("Sign in to your notification server");
     QVariantList m_messages;
     QNetworkAccessManager m_network;
     QHash<QString, QSharedPointer<StreamState>> m_streams;

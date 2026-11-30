@@ -1,6 +1,7 @@
 """Isolated ntfy API contract fixture. Requires Docker and the pinned upstream image.
 Never connects to the production server or uses a real account.
 """
+import base64
 import json
 import re
 import secrets
@@ -29,10 +30,12 @@ def main():
         port = docker("port", name, "80/tcp").strip().rsplit(":", 1)[1]
         base = "http://127.0.0.1:" + port
 
-        def request(path, token=None, body=None):
+        def request(path, token=None, body=None, basic=None):
             headers = {"Accept": "application/x-ndjson"}
             if token:
                 headers["Authorization"] = "Bearer " + token
+            if basic is not None:
+                headers["Authorization"] = "Basic " + base64.b64encode(("fixture:" + basic).encode()).decode()
             if body is not None:
                 headers["Content-Type"] = "application/json"
             payload = None if body is None else json.dumps(body).encode()
@@ -49,7 +52,8 @@ def main():
         else:
             raise RuntimeError("fixture health failed")
 
-        docker("exec", "-e", "NTFY_PASSWORD=" + secrets.token_urlsafe(32),
+        password = secrets.token_urlsafe(32)
+        docker("exec", "-e", "NTFY_PASSWORD=" + password,
                name, "ntfy", "user", "add", "fixture")
         docker("exec", name, "ntfy", "access", "fixture", "qualification", "rw")
         docker("exec", name, "ntfy", "access", "fixture", "secondary", "rw")
@@ -67,6 +71,20 @@ def main():
             except urllib.error.HTTPError as error:
                 assert error.code in (401, 403)
         print("PASS anonymous and unauthorized topic denied")
+        docker("exec", name, "ntfy", "access", "fixture", "basic-qualification", "rw")
+        with request("/", body={"topic": "basic-qualification", "message": "synthetic basic"}, basic=password) as response:
+            assert response.status == 200
+            basic_id = json.load(response)["id"]
+        with request("/basic-qualification/json?poll=1&since=10m", basic=password) as response:
+            assert any(json.loads(line).get("id") == basic_id for line in response if line.strip())
+        for path, secret in [("/basic-qualification/json?poll=1", "wrong-password"), ("/unauthorized/json?poll=1", password)]:
+            try:
+                with request(path, basic=secret):
+                    raise AssertionError("unexpected Basic authorization")
+            except urllib.error.HTTPError as error:
+                assert error.code in (401, 403)
+        print("PASS real ntfy Basic authentication, publish, history, wrong password and topic ACL")
+
         with request("/", token, {"topic": "qualification", "title": "Synthetic",
                                   "message": "first", "priority": 4}) as response:
             first = json.load(response)

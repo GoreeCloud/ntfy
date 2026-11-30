@@ -13,7 +13,8 @@ int main(int argc, char **argv) {
     QCoreApplication app(argc, argv);
     const auto args = app.arguments();
     if (args.size() != 4) return 2;
-    const auto mode = args.at(1);
+    const bool basic = args.at(1) == "trusted-basic";
+    const auto mode = basic ? QStringLiteral("trusted") : args.at(1);
     if (mode != "trusted" && mode != "untrusted" && mode != "wrong-host") return 2;
     const auto port = args.at(2);
     bool validPort = false;
@@ -34,7 +35,12 @@ int main(int argc, char **argv) {
     }
     NotifyClient client;
     client.setServerUrl(QStringLiteral("https://") + (mode == "wrong-host" ? "localhost" : "127.0.0.1") + ":" + port);
-    client.setApiToken("synthetic-fixture-token");
+    const auto credential = client.basicCredential("fixture", "synthetic password");
+    if (credential != "Basic Zml4dHVyZTpzeW50aGV0aWMgcGFzc3dvcmQ=" ||
+        client.basicParts(credential) != QStringList{"fixture", "synthetic password"} ||
+        !client.basicCredential("invalid:user", "password").isEmpty() ||
+        !client.basicCredential("fixture", QString(257, 'x')).isEmpty()) return 8;
+    client.setApiToken(basic ? credential : QStringLiteral("synthetic-fixture-token"));
     client.setTopic(mode == "trusted" ? "alpha,beta,gamma,delta,epsilon,zeta,redirect,denied" : "alpha");
     bool submitted = false;
     QObject::connect(&client, &NotifyClient::messagesChanged, &app, [&]() {

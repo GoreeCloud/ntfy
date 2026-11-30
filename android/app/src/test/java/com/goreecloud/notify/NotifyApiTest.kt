@@ -95,4 +95,18 @@ class NotifyApiTest {
         assertEquals("https://example.com:443", NotifyApi.validatedOrigin("https://example.com:443/", token, "alpha"))
         assertFalse(NotifyApi.validConnection("https://example.com", "bad token", "alpha"))
     }
+    @Test fun usernamePasswordAndBearerAuthorization() {
+        val basic = NotifyApi.basicCredential("fixture", "pass: word")
+        assertEquals("Basic Zml4dHVyZTpwYXNzOiB3b3Jk", basic)
+        assertEquals("fixture" to "pass: word", NotifyApi.basicParts(basic))
+        assertEquals(basic, NotifyApi.authorization(basic))
+        assertEquals("Bearer fixture-token", NotifyApi.authorization("fixture-token"))
+        assertTrue(NotifyApi.validConnection("https://example.com", basic, "general"))
+        assertFalse(NotifyApi.validConnection("http://example.com", basic, "general"))
+        assertFalse(NotifyApi.validConnection("https://example.com", "Basic invalid", "general"))
+        assertTrue(runCatching { NotifyApi.basicCredential("bad:user", "password") }.isFailure)
+        assertTrue(runCatching { NotifyApi.basicCredential("fixture", "x".repeat(257)) }.isFailure)
+        assertTrue(runCatching { NotifyApi.basicCredential("fixture", "bad\npassword") }.isFailure)
+    }
+
 }

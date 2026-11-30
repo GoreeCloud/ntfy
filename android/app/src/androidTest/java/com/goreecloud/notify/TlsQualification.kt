@@ -15,7 +15,9 @@ import kotlinx.coroutines.withTimeout
 // Test APK only. Public ephemeral certificate, never an OS trust-store change.
 // The production application contains no test trust override.
 internal object TlsQualification {
-    fun verify(mode: String, port: Int, certificate: String) {
+    fun verify(requestedMode: String, port: Int, certificate: String) {
+        val basic = requestedMode == "trusted-basic"
+        val mode = if (basic) "trusted" else requestedMode
         require(mode in listOf("untrusted", "wrong-host", "trusted") && port in 1..65535)
         val previous = HttpsURLConnection.getDefaultSSLSocketFactory()
         try {
@@ -34,7 +36,7 @@ internal object TlsQualification {
             }
             val host = if (mode == "wrong-host") "localhost" else "127.0.0.1"
             val server = "https://$host:$port"
-            val token = "synthetic-fixture-token"
+            val token = if (basic) NotifyApi.basicCredential("fixture", "synthetic password") else "synthetic-fixture-token"
             runBlocking {
                 if (mode != "trusted") {
                     val failure = runCatching {

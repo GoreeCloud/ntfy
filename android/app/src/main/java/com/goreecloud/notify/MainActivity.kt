@@ -81,8 +81,21 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
     var profileBusy by remember { mutableStateOf(false) }
     var profileAction by remember { mutableStateOf("") }
     val background by BackgroundSession.state.collectAsState()
-    var server by remember { mutableStateOf(BackgroundSession.config?.server ?: "") }
-    var token by remember { mutableStateOf(BackgroundSession.config?.token ?: "") }
+    var server by remember { mutableStateOf(BackgroundSession.config?.server ?: "https://ntfy.goreecloud.com") }
+    val initialCredential = remember { BackgroundSession.config?.token.orEmpty() }
+    val initialBasic = remember { NotifyApi.basicParts(initialCredential) }
+    var passwordMode by remember { mutableStateOf(initialBasic != null || initialCredential.isEmpty()) }
+    var username by remember { mutableStateOf(initialBasic?.first.orEmpty()) }
+    var password by remember { mutableStateOf(initialBasic?.second.orEmpty()) }
+    var accessToken by remember { mutableStateOf(if (initialBasic == null) initialCredential else "") }
+    val token = if (passwordMode) runCatching { NotifyApi.basicCredential(username, password) }.getOrDefault("") else accessToken.takeIf { it.all { c -> c.code in 33..126 } }.orEmpty()
+    fun clearCredentials() { username = ""; password = ""; accessToken = "" }
+    fun loadCredential(value: String) {
+        val basic = NotifyApi.basicParts(value)
+        clearCredentials()
+        passwordMode = basic != null
+        if (basic != null) { username = basic.first; password = basic.second } else accessToken = value
+    }
     var topic by remember { mutableStateOf(BackgroundSession.config?.topic ?: "general") }
     val subscribed = remember(topic) { runCatching { NotifyApi.topics(topic) }.getOrDefault(emptyList()) }
     var publishTopic by remember(topic) { mutableStateOf("") }
@@ -126,7 +139,7 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
             if (!background.active) {
                 connected = false
                 clearSessionDraft()
-                token = ""
+                clearCredentials()
                 mutedTopics = emptySet(); alertMinimum = 1; alertsEnabled = false
                 search = ""; minimumPriority = 1; filterTopic = ""; publishTopic = ""
                 messages = emptyList()
@@ -157,7 +170,7 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
                 if (event.disconnected) online.remove(event.topic)
                 if (event.blocked) blocked.add(event.topic)
                 status = "${online.size}/${subscribed.size} topics live" +
-                    (if (blocked.isNotEmpty()) " · ${blocked.size} rejected; disconnect to change settings" else "") +
+                    (if (blocked.isNotEmpty()) " · ${blocked.size} rejected; check credentials and topic access" else "") +
                     (if (online.size + blocked.size < subscribed.size) " · connecting/retrying" else "") +
                     (if (truncated.isNotEmpty()) " · older history truncated" else "")
                 event.notice?.let { notice ->
@@ -271,7 +284,7 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
                                     Text(if (connected) "Connection settings" else "Edit topics")
                                 }
                             }
-                            Text("Topic names are private to your session. Disconnect before editing subscriptions.", style = MaterialTheme.typography.bodySmall)
+                            Text("Topic names are private to your session. Sign out before editing subscriptions.", style = MaterialTheme.typography.bodySmall)
                         }
                         "compose" -> {
                             Text("Compose", style = MaterialTheme.typography.headlineLarge)
@@ -332,21 +345,37 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
                             NotifyPanel {
             Text("Connection", style = MaterialTheme.typography.titleMedium)
             OutlinedTextField(
-                value = server, onValueChange = { server = it.take(2048) }, enabled = !connected && !profileBusy,
+                value = server, onValueChange = { server = it.take(2049) }, enabled = !connected && !profileBusy,
                 label = { Text("HTTPS server URL") },
                 placeholder = { Text("https://ntfy.goreecloud.com") },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                 modifier = Modifier.fillMaxWidth(), singleLine = true
             )
+            Text("Authentication", style = MaterialTheme.typography.labelLarge)
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                FilterChip(selected = passwordMode, onClick = { if (!passwordMode) { clearCredentials(); passwordMode = true } },
+                    enabled = !connected && !profileBusy, label = { Text("Username & password") })
+                FilterChip(selected = !passwordMode, onClick = { if (passwordMode) { clearCredentials(); passwordMode = false } },
+                    enabled = !connected && !profileBusy, label = { Text("Token") })
+            }
+            if (passwordMode) {
+                OutlinedTextField(value = username, onValueChange = { username = it.take(129) },
+                    enabled = !connected && !profileBusy, label = { Text("Username") },
+                    modifier = Modifier.fillMaxWidth(), singleLine = true)
+                OutlinedTextField(value = password, onValueChange = { password = it.take(257) },
+                    enabled = !connected && !profileBusy, label = { Text("Password") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    modifier = Modifier.fillMaxWidth(), singleLine = true)
+            } else {
+                OutlinedTextField(value = accessToken, onValueChange = { accessToken = it.take(257) },
+                    enabled = !connected && !profileBusy, label = { Text("Access token") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    modifier = Modifier.fillMaxWidth(), singleLine = true)
+            }
             OutlinedTextField(
-                value = token, onValueChange = { token = it.take(256) }, enabled = !connected && !profileBusy,
-                label = { Text("Access token (memory only)") },
-                visualTransformation = PasswordVisualTransformation(),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                modifier = Modifier.fillMaxWidth(), singleLine = true
-            )
-            OutlinedTextField(
-                value = topic, onValueChange = { topic = it.take(600) }, enabled = !connected && !profileBusy,
+                value = topic, onValueChange = { topic = it.take(601) }, enabled = !connected && !profileBusy,
                 label = { Text("Topics (comma-separated, up to 8)") },
                 modifier = Modifier.fillMaxWidth(), singleLine = true
             )
@@ -355,17 +384,17 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
                     connected = false
                     clearSessionDraft()
                     if (backgroundEnabled) BackgroundSession.stop(context)
-                    token = ""; messages = emptyList(); search = ""; mutedTopics = emptySet(); alertMinimum = 1; alertsEnabled = false; minimumPriority = 1; filterTopic = ""; publishTopic = ""; status = "Disconnected"
+                    clearCredentials(); messages = emptyList(); search = ""; mutedTopics = emptySet(); alertMinimum = 1; alertsEnabled = false; minimumPriority = 1; filterTopic = ""; publishTopic = ""; status = "Disconnected"
                 } else if (backgroundEnabled) {
                     connected = BackgroundSession.start(context, BackgroundSession.Config(server, token, topic, alertsEnabled, mutedTopics.toSet(), alertMinimum))
                     status = if (connected) "Starting background subscription" else "Background start blocked · check notification permission and channel"
                 } else { connected = true; status = "Connecting…" }
-            }) { Text(if (connected) "Disconnect" else "Connect") }
+            }) { Text(if (connected) "Sign out" else "Sign in") }
 
                             }
                             NotifyPanel {
             Text("Saved connection", style = MaterialTheme.typography.titleMedium)
-            Text("Save an encrypted local profile for next time. Loading never connects automatically. Forget removes the saved profile, not the server token.",
+            Text("Save an encrypted local profile for next time. Loading never connects automatically. Forget removes the saved profile, not your server credentials.",
                 style = MaterialTheme.typography.bodySmall)
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 OutlinedButton(modifier = Modifier.fillMaxWidth(), enabled = !connected && !profileBusy && valid, onClick = { profileAction = "save" }) { Text("Save") }
@@ -379,7 +408,7 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
                     text = { Text(when (action) {
                         "save" -> "Replace any existing local encrypted profile with these connection fields."
                         "load" -> "Replace the current connection fields without connecting."
-                        else -> "Delete the saved encrypted profile and its key. This does not revoke your server token."
+                        else -> "Delete the saved encrypted profile and its key. This does not change your server password or revoke a token."
                     }) },
                     confirmButton = { TextButton(onClick = {
                         profileAction = ""
@@ -391,12 +420,12 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
                                     "save" -> { withContext(Dispatchers.IO) { profileStore.save(candidate) }; status = "Encrypted profile saved" }
                                     "load" -> {
                                         val saved = withContext(Dispatchers.IO) { profileStore.load() }
-                                        server = saved.server; token = saved.token; topic = saved.topics
+                                        server = saved.server; loadCredential(saved.token); topic = saved.topics
                                         status = "Profile loaded · connect manually"
                                     }
                                     "forget" -> {
                                         withContext(Dispatchers.IO) { profileStore.forget() }
-                                        token = ""; status = "Saved profile forgotten"
+                                        clearCredentials(); status = "Saved profile forgotten"
                                     }
                                 }
                             } catch (e: kotlinx.coroutines.CancellationException) { throw e }
@@ -419,7 +448,7 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
             }
             Text(
                 "Off by default. No topic, title, " +
-                    "message or token appears in OS notifications.",
+                    "message or credential appears in OS notifications.",
                 style = MaterialTheme.typography.bodySmall
             )
             if (alertsEnabled) {
@@ -442,7 +471,7 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
                     onCheckedChange = { backgroundEnabled = it })
             }
             Text("Optional session-only service. Requires visible Android notification permission; " +
-                "stop via Disconnect in the app or ongoing notification. No restart after reboot or process death.",
+                "stop via Sign out in the app or ongoing notification. No restart after reboot or process death.",
                 style = MaterialTheme.typography.bodySmall)
             OutlinedButton(onClick = {
                 try {

@@ -26,7 +26,9 @@ class ProfileQualification : Instrumentation() {
             finish(if (ok) Activity.RESULT_OK else Activity.RESULT_CANCELED, result)
             return
         }
-        if (context.packageName != "com.goreecloud.notify.preview") {
+        if (context.packageName != "com.goreecloud.notify.preview" &&
+            !(context.packageName == "com.goreecloud.notify.qualification" &&
+                mode in setOf("trusted", "trusted-basic", "untrusted", "wrong-host", "background"))) {
             result.putString("stream", "REFUSED: qualification requires Preview package")
             finish(Activity.RESULT_CANCELED, result)
             return
