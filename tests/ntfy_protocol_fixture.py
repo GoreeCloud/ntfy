@@ -76,7 +76,8 @@ def main():
             assert any(item.get("id") == first["id"] for item in records)
         print("PASS authenticated publish and history")
         with request("/qualification/json?since=" + first["id"], token) as stream:
-            assert json.loads(stream.readline())["event"] == "open"
+            opening = json.loads(stream.readline())
+            assert opening["event"] == "open" and opening["topic"] == "qualification"
             with request("/", token, {"topic": "qualification", "message": "second"}) as response:
                 second = json.load(response)
             live = json.loads(stream.readline())
@@ -101,8 +102,10 @@ def main():
         # Independent subscriptions: one topic's cursor must not advance another.
         with request("/qualification/json?since=" + second["id"], token) as primary, \
                 request("/secondary/json?since=10m", token) as secondary:
-            assert json.loads(primary.readline())["event"] == "open"
-            assert json.loads(secondary.readline())["event"] == "open"
+            opening = json.loads(primary.readline())
+            assert opening["event"] == "open" and opening["topic"] == "qualification"
+            opening = json.loads(secondary.readline())
+            assert opening["event"] == "open" and opening["topic"] == "secondary"
             with request("/", token, {"topic": "secondary", "message": "third"}) as response:
                 third = json.load(response)
             live = next_new_message(secondary, "secondary", set())
