@@ -26,21 +26,24 @@ internal object BackgroundSession {
                      val messages: List<Notice> = emptyList())
     private val mutable = MutableStateFlow(State())
     val state = mutable.asStateFlow()
+    private var startingOrRunning = false
     var config: Config? = null
         private set
 
     fun start(context: Context, value: Config): Boolean {
-        if (config != null) return false
+        if (startingOrRunning || config != null) return false
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS)
                 != PackageManager.PERMISSION_GRANTED) return false
         if (!context.getSystemService(NotificationManager::class.java).areNotificationsEnabled()) return false
+        startingOrRunning = true
         config = value
         mutable.value = State(active = true, status = "Starting background subscription")
         return try {
             ContextCompat.startForegroundService(context, Intent(context, BackgroundSubscription::class.java))
             true
         } catch (_: Exception) {
+            startingOrRunning = false
             clear()
             false
         }
@@ -55,9 +58,14 @@ internal object BackgroundSession {
         mutable.value = State()
     }
 
+    fun serviceDestroyed() {
+        clear()
+        startingOrRunning = false
+    }
+
     fun stop(context: Context) {
         clear()
-        context.stopService(Intent(context, BackgroundSubscription::class.java))
+        if (!context.stopService(Intent(context, BackgroundSubscription::class.java))) startingOrRunning = false
     }
 }
 
@@ -157,7 +165,7 @@ class BackgroundSubscription : Service() {
 
     override fun onDestroy() {
         scope.cancel()
-        BackgroundSession.clear()
+        BackgroundSession.serviceDestroyed()
         manager.cancel(1702)
         stopForeground(STOP_FOREGROUND_REMOVE)
         super.onDestroy()
