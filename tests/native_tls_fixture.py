@@ -16,7 +16,7 @@ import urllib.parse
 TOKEN = "Bearer synthetic-fixture-token"
 
 
-def run_fixture(run_client):
+def run_fixture(run_client, background=False):
     with tempfile.TemporaryDirectory(prefix="notify-native-tls-") as directory:
         root = pathlib.Path(directory)
         cert, key = root / "fixture.pem", root / "fixture.key"
@@ -72,6 +72,22 @@ def run_fixture(run_client):
                     return
                 if path.path == "/denied/json":
                     self.send_error(403)
+                    return
+                if path.path == "/background/json" and background:
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/x-ndjson")
+                    self.send_header("Connection", "close")
+                    self.end_headers()
+                    self.close_connection = True
+                    try:
+                        self.wfile.write(frame("background", "open", "open"))
+                        self.wfile.flush()
+                        time.sleep(3)
+                        self.wfile.write(frame("background", "bg1", body="synthetic background"))
+                        self.wfile.flush()
+                        finish.wait(20)
+                    except (OSError, ssl.SSLError):
+                        pass
                     return
                 names = {"/alpha/json": "alpha", "/beta/json": "beta",
                          "/gamma/json": "gamma", "/delta/json": "delta",
@@ -162,6 +178,15 @@ def run_fixture(run_client):
             worker = threading.Thread(target=server.serve_forever, daemon=True)
             worker.start()
             try:
+                if background:
+                    run_client("background", server.server_port, cert)
+                    with lock:
+                        assert not failures, failures
+                        assert 1 <= state["/background/json"] <= 2
+                        assert state["requests"] == state["/background/json"]
+                        assert state["publish"] == 0
+                    print("PASS isolated Android background lifecycle")
+                    return
                 for mode in ("untrusted", "wrong-host"):
                     run_client(mode, server.server_port, cert)
                     with lock:
