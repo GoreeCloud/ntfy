@@ -19,7 +19,7 @@ class ProfileQualification : Instrumentation() {
         val result = Bundle()
         val context = targetContext
         val mode = options.getString("fixtureMode")
-        if (context.packageName == "com.goreecloud.notify.qualification" && mode in setOf("consent-denied", "consent-active", "consent-cleared")) {
+        if (context.packageName == "com.goreecloud.notify.qualification" && mode in setOf("consent-denied", "consent-active", "consent-cleared", "channel-blocked")) {
             val ok = runCatching { ConsentQualification.verify(this, mode!!) }
                 .onFailure { result.putString("failure", it.javaClass.simpleName) }.isSuccess
             result.putString("stream", if (ok) "PASS: isolated consent $mode" else "FAIL: isolated consent $mode")
