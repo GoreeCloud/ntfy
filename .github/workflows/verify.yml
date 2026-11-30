@@ -26,6 +26,8 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - run: ./gradlew :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest --no-daemon
         working-directory: android
+      - name: Qualify synthetic Preview signer recovery
+        run: bash tests/preview_recovery_fixture.sh android/app/build/outputs/apk/debug/app-debug.apk
       - name: Preserve debug APK and checksum
         run: |
           cd android/app/build/outputs/apk/debug
