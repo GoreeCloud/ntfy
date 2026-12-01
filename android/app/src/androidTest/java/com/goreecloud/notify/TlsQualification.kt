@@ -58,13 +58,14 @@ internal object TlsQualification {
                                     blocked.add(event.topic)
                                 }
                                 event.notice?.let { notice ->
+                                    check(notice.tags == listOf("fixture", "backup"))
                                     check(notice.topic == "alpha" || notice.topic == "beta")
                                     check(notice.id in expected)
                                     if (seen.add(notice.id)) cursors[notice.topic] = notice.id
                                 }
                                 if (seen == expected && online.containsAll(listOf("alpha","beta","gamma","delta","epsilon","zeta")) &&
                                     blocked == setOf("redirect","denied")) {
-                                    NotifyApi.publish(server, token, "beta", "Synthetic", "Native TLS publish", 4)
+                                    NotifyApi.publish(server, token, "beta", "Synthetic", "Native TLS publish", 4, "fixture,backup")
                                     true
                                 } else false
                             }

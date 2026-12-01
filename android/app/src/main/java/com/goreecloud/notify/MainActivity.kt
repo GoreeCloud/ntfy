@@ -102,6 +102,9 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
     var filterTopic by remember(topic) { mutableStateOf("") }
     var title by remember { mutableStateOf("") }
     var body by remember { mutableStateOf("") }
+    var draftTags by remember { mutableStateOf("") }
+    var newTopic by remember { mutableStateOf("") }
+    val validTags = remember(draftTags) { runCatching { NoticeTags.parse(draftTags) }.isSuccess }
     var priority by remember { mutableIntStateOf(3) }
     var status by remember { mutableStateOf(BackgroundSession.state.value.takeIf { it.active }?.status ?: "Connect to your private notification server") }
     var messages by remember { mutableStateOf<List<Notice>>(emptyList()) }
@@ -124,7 +127,7 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
         publishJob?.cancel()
         publishJob = null
         sending = false
-        title = ""; body = ""; priority = 3; publishStatus = ""
+        title = ""; body = ""; draftTags = ""; priority = 3; publishStatus = ""
     }
     var connected by remember { mutableStateOf(BackgroundSession.config != null) }
     var backgroundEnabled by remember { mutableStateOf(BackgroundSession.config != null) }
@@ -291,6 +294,8 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
                                 Text(notice.title, style = MaterialTheme.typography.titleMedium)
                             }
                             Text(notice.body, style = MaterialTheme.typography.bodyMedium)
+                            if (notice.tags.isNotEmpty()) Text(notice.tags.joinToString(" · ") { "#$it" },
+                                style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
                             Text(notice.createdAt, style = MaterialTheme.typography.labelSmall)
                             val key = InboxMarks.key(notice)
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -325,10 +330,21 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
                                                 else -> "Not connected"
                                             }, style = MaterialTheme.typography.bodySmall)
                                         }
+                                        if (!connected && !profileBusy) TextButton(enabled = subscribed.size > 1,
+                                            onClick = { topic = subscribed.filter { it != name }.joinToString(",") }) { Text("Remove") }
                                     }
                                 }
+                                if (!connected && !profileBusy) {
+                                    val candidate = newTopic.trim()
+                                    OutlinedTextField(value = newTopic, onValueChange = { newTopic = it.take(65) },
+                                        modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("Add topic") })
+                                    Button(enabled = subscribed.size < 8 && candidate !in subscribed &&
+                                        runCatching { NotifyApi.topics(candidate) == listOf(candidate) }.getOrDefault(false),
+                                        onClick = { topic = (subscribed + candidate).joinToString(","); newTopic = "" }) { Text("Add subscription") }
+                                    Text("Adding a subscription does not create server permissions.", style = MaterialTheme.typography.bodySmall)
+                                }
                                 OutlinedButton(onClick = { page = "settings" }, modifier = Modifier.fillMaxWidth()) {
-                                    Text(if (connected) "Connection settings" else "Edit topics")
+                                    Text(if (connected) "Connection settings" else "Advanced connection settings")
                                 }
                             }
                             Text("Topic names are private to your session. Sign out before editing subscriptions.", style = MaterialTheme.typography.bodySmall)
@@ -350,11 +366,15 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
                 value = body, onValueChange = { body = it.take(4096) }, enabled = ready && !sending,
                 label = { Text("Message") }, minLines = 3, modifier = Modifier.fillMaxWidth()
             )
+            OutlinedTextField(value = draftTags, onValueChange = { draftTags = it.take(264) }, enabled = ready && !sending,
+                label = { Text("Tags (optional)") }, placeholder = { Text("backup, family") },
+                supportingText = { Text("Up to 8 unique tags, letters, numbers, hyphens or underscores.") },
+                isError = !validTags, modifier = Modifier.fillMaxWidth(), singleLine = true)
             Text("Priority: $priority", style = MaterialTheme.typography.bodyMedium)
             Slider(value = priority.toFloat(), onValueChange = { priority = it.toInt() },
                 valueRange = 1f..5f, steps = 3, enabled = ready && !sending)
             Button(
-                enabled = ready && publishTopic in liveTopics && body.isNotBlank() && !sending,
+                enabled = ready && publishTopic in liveTopics && body.isNotBlank() && validTags && !sending,
                 modifier = Modifier.fillMaxWidth(),
                 onClick = {
                     sending = true
@@ -366,10 +386,11 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
                     val draftTitle = title
                     val draftBody = body
                     val draftPriority = priority
+                    val tags = draftTags
                     publishJob = scope.launch {
                         try {
-                            NotifyApi.publish(origin, credential, target, draftTitle, draftBody, draftPriority)
-                            if (sessionEpoch == epoch) { body = ""; title = ""; publishStatus = "Notification published" }
+                            NotifyApi.publish(origin, credential, target, draftTitle, draftBody, draftPriority, tags)
+                            if (sessionEpoch == epoch) { body = ""; title = ""; draftTags = ""; publishStatus = "Notification published" }
                         } catch (e: kotlinx.coroutines.CancellationException) {
                             throw e
                         } catch (_: Exception) {

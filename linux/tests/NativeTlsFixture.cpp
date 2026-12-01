@@ -51,6 +51,7 @@ int main(int argc, char **argv) {
         QSet<QString> ids;
         for (const auto &entry : client.messages()) {
             const auto record = entry.toMap();
+            if (record.value("tags").toStringList() != QStringList{"fixture", "backup"}) { app.exit(10); return; }
             const auto topic = record.value("topic").toString();
             const auto id = record.value("id").toString();
             if ((topic != "alpha" && topic != "beta") || ids.contains(id)) {
@@ -71,7 +72,8 @@ int main(int argc, char **argv) {
             client.markAllRead();
             if (client.unreadCount() != 0) { app.exit(9); return; }
             qInfo("PASS session unread and starred inbox management");
-            client.publish("beta", "Synthetic", "Native TLS publish", 4);
+            if (!client.validTags("fixture,backup") || client.validTags("a,a") || client.filterMessages("backup", 1, client.messages()).size() != 4) { app.exit(10); return; }
+            client.publish("beta", "Synthetic", "Native TLS publish", 4, "fixture,backup");
         }
     });
     QObject::connect(&client, &NotifyClient::publishSucceeded, &app, [&]() {
