@@ -1,6 +1,6 @@
-# GoreeCloud ntfy front-ends and enhancements
+# NTFY
 
-This repository was renamed from `GoreeCloud/notify` to `GoreeCloud/ntfy`. It maintains the existing ntfy-dependent clients and enhancements; the independent first-party replacement is now [GoreeCloud Notify](https://github.com/GoreeCloud/notify). Existing client labels, application IDs and signing identities are unchanged by this repository rename.
+This repository was renamed from `GoreeCloud/notify` to `GoreeCloud/ntfy`. It maintains the existing ntfy-dependent clients and enhancements; the independent first-party replacement is now [GoreeCloud Notify](https://github.com/GoreeCloud/notify). The installed clients are labeled **NTFY**. Legacy application IDs, credential encryption context, Linux installation paths, and signing identity remain unchanged for in-place updates. The separate replacement project must use its own package and signing identity.
 
 Native Android and Linux clients for a user-managed [ntfy](https://ntfy.sh/) server. **Development preview; not a production or emergency-alert client.**
 

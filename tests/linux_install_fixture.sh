@@ -24,6 +24,7 @@ entry="$tmp/stage/share/applications/org.goreecloud.Notify.desktop"
 test -x "$exe"
 desktop-file-validate "$entry"
 grep -qx 'Exec=goreecloud-notify' "$entry"
+grep -qx 'Name=NTFY' "$entry"
 grep -qx 'Icon=org.goreecloud.Notify' "$entry"
 printf '%s  %s\n' 0970293a644951c4b5b349ee9aea61ddeecafc0443af85f5a2afdf4720519700 "$tmp/stage/share/icons/hicolor/512x512/apps/org.goreecloud.Notify.png" | sha256sum -c -
 test "$(git hash-object "$tmp/stage/share/icons/hicolor/scalable/apps/org.goreecloud.Notify.svg")" = cd95f8f3e578b70691e738f63646ff9c06e2d7f3

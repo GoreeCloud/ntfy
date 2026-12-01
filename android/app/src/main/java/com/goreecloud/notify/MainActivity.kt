@@ -61,7 +61,7 @@ class MainActivity : ComponentActivity() {
                     ) {
                         val notice = Notification.Builder(this, "notify_topics")
                             .setSmallIcon(R.drawable.gc_bell)
-                            .setContentTitle("GoreeCloud Notify")
+                            .setContentTitle("NTFY")
                             .setContentText("A new private notification is available.")
                             .setVisibility(Notification.VISIBILITY_PRIVATE)
                             .setAutoCancel(true)
@@ -238,7 +238,7 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
             Surface(color = MaterialTheme.colorScheme.background) {
                 Column(Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
                     .padding(horizontal = 20.dp, vertical = 12.dp)) {
-                    Text("GoreeCloud Notify", style = MaterialTheme.typography.titleLarge)
+                    Text("NTFY", style = MaterialTheme.typography.titleLarge)
                     Text(status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 3, overflow = TextOverflow.Ellipsis)
                 }

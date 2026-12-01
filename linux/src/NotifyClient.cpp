@@ -119,10 +119,10 @@ void NotifyClient::notifyDesktop() const {
         QStringLiteral("org.freedesktop.Notifications"),
         QStringLiteral("Notify"));
     msg.setArguments({
-        QStringLiteral("GoreeCloud Notify"),
+        QStringLiteral("NTFY"),
         QVariant::fromValue(uint(0)),
         QStringLiteral("dialog-information"),
-        QStringLiteral("GoreeCloud Notify"),
+        QStringLiteral("NTFY"),
         QStringLiteral("A new private notification is available."),
         QStringList{},
         QVariantMap{},

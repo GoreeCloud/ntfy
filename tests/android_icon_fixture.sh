@@ -5,6 +5,7 @@ apk=$1
 aapt="$ANDROID_HOME/build-tools/36.0.0/aapt"
 printf '%s  %s\n' 0970293a644951c4b5b349ee9aea61ddeecafc0443af85f5a2afdf4720519700 android/app/src/main/res/mipmap-nodpi/notify_launcher.png | sha256sum -c -
 badging=$("$aapt" dump badging "$apk")
+printf '%s\n' "$badging" | grep -qx "application-label:'NTFY'"
 xml=$("$aapt" dump xmltree "$apk" AndroidManifest.xml)
 printf '%s\n' "$xml" | grep -E 'android:icon\('
 printf '%s\n' "$xml" | grep -E 'android:roundIcon\('

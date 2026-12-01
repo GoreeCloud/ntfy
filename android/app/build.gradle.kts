@@ -15,7 +15,7 @@ android {
         testInstrumentationRunner = "com.goreecloud.notify.ProfileQualification"
         versionCode = 1
         versionName = "0.1.0"
-        manifestPlaceholders["notifyLabel"] = "GoreeCloud Notify"
+        manifestPlaceholders["notifyLabel"] = "NTFY"
     }
 
     buildTypes {
@@ -23,7 +23,7 @@ android {
             // Side-by-side test package; never replace the family's installed app.
             applicationIdSuffix = if (providers.gradleProperty("isolatedConsentQualification").orNull == "true") ".qualification" else ".preview"
             versionNameSuffix = "-preview"
-            manifestPlaceholders["notifyLabel"] = if (providers.gradleProperty("isolatedConsentQualification").orNull == "true") "Notify isolated qualification" else "GoreeCloud Notify Preview"
+            manifestPlaceholders["notifyLabel"] = if (providers.gradleProperty("isolatedConsentQualification").orNull == "true") "NTFY isolated qualification" else "NTFY"
         }
         release {
             isMinifyEnabled = false
