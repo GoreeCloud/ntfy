@@ -10,7 +10,7 @@ ApplicationWindow {
     height: 760
     minimumWidth: 420
     minimumHeight: 520
-    title: "GoreeCloud Notify"
+    title: "NTFY"
     color: GoreeTokens.canvas
 
     property bool compact: width < 820
@@ -150,7 +150,7 @@ ApplicationWindow {
             }
             Column {
                 spacing: 2
-                Label { text: "GoreeCloud Notify"; font.pixelSize: 25; font.bold: true; color: GoreeTokens.text }
+                Label { text: "NTFY"; font.pixelSize: 25; font.bold: true; color: GoreeTokens.text }
                 Label { text: "Private, self-hosted notifications"; color: GoreeTokens.softText }
             }
             Item { Layout.fillWidth: true }

@@ -1,6 +1,6 @@
 [Desktop Entry]
 Type=Application
-Name=GoreeCloud Notify
+Name=NTFY
 GenericName=Private Notification Client
 Comment=Send and follow private notifications on your own infrastructure
 Exec=goreecloud-notify

@@ -17,6 +17,7 @@
 int main(int argc, char *argv[]) {
     QApplication app(argc, argv);
     QApplication::setApplicationName(QStringLiteral("GoreeCloud Notify"));
+    app.setApplicationDisplayName(QStringLiteral("NTFY"));
     QApplication::setOrganizationName(QStringLiteral("GoreeCloud"));
     app.setDesktopFileName(QStringLiteral("org.goreecloud.Notify"));
     const QPixmap brandPixmap(QStringLiteral(":/notify/assets/org.goreecloud.Notify.png"));
@@ -52,9 +53,9 @@ int main(int argc, char *argv[]) {
     if (!window) return 1;
     QSystemTrayIcon tray(brandIcon);
     QMenu menu;
-    auto *open = menu.addAction(QStringLiteral("Open GoreeCloud Notify"));
+    auto *open = menu.addAction(QStringLiteral("Open NTFY"));
     auto *quit = menu.addAction(QStringLiteral("Disconnect and quit"));
-    tray.setToolTip(QStringLiteral("GoreeCloud Notify"));
+    tray.setToolTip(QStringLiteral("NTFY"));
     tray.setContextMenu(&menu);
     QObject::connect(open, &QAction::triggered, window, [window]() { window->show(); window->raise(); window->requestActivate(); });
     QObject::connect(quit, &QAction::triggered, &app, [&]() {
