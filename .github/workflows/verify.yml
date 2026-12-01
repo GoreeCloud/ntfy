@@ -26,6 +26,10 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - run: ./gradlew :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleRelease --no-daemon
         working-directory: android
+      - name: Verify official launcher icon in both APKs
+        run: |
+          bash tests/android_icon_fixture.sh android/app/build/outputs/apk/debug/app-debug.apk
+          bash tests/android_icon_fixture.sh android/app/build/outputs/apk/release/app-release-unsigned.apk
       - name: Qualify synthetic Preview signer recovery
         run: bash tests/preview_recovery_fixture.sh android/app/build/outputs/apk/debug/app-debug.apk
       - name: Qualify unsigned release using disposable synthetic signer

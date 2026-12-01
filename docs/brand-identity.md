@@ -1,0 +1,5 @@
+# Notify official identity
+
+The canonical Notify bell artwork is maintained in [GoreeCloud/brand-assets](https://github.com/GoreeCloud/brand-assets/tree/c6c6a6b3315a161f1491aacf92ddebe84595e114/products/notify). This consumer uses byte-identical copies from that revision, not a new mark. SVG Git blob cd95f8f3e578b70691e738f63646ff9c06e2d7f3; PNG SHA256 0970293a644951c4b5b349ee9aea61ddeecafc0443af85f5a2afdf4720519700. Central graphic rights review remains outstanding; no new license or approval is asserted.
+
+Android launcher and round icon metadata point to the official PNG in mipmap-nodpi; system masks may be applied by launchers. No independently approved adaptive foreground or themed icon is available yet. The existing canonical UI bell glyph is used for small OS notification silhouettes instead of Android info placeholders. Linux installs the canonical PNG/SVG in hicolor, uses the desktop entry's matching icon name, and embeds the PNG for window/tray use. The official artwork's original colors are preserved; the application interface remains Lagoon teal, not default purple. Physical launcher and desktop rendering remain separate acceptance checks.

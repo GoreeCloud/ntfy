@@ -20,6 +20,14 @@ FILES = {
     "share/doc/goreecloud-notify/README.md",
     "share/doc/goreecloud-notify/protocol.md",
     "share/doc/goreecloud-notify/gc-ui-MIT.txt",
+    "share/doc/goreecloud-notify/brand-identity.md",
+    "share/icons/hicolor/512x512/apps/org.goreecloud.Notify.png",
+    "share/icons/hicolor/scalable/apps/org.goreecloud.Notify.svg",
+}
+LEGACY_FILES = FILES - {
+    "share/doc/goreecloud-notify/brand-identity.md",
+    "share/icons/hicolor/512x512/apps/org.goreecloud.Notify.png",
+    "share/icons/hicolor/scalable/apps/org.goreecloud.Notify.svg",
 }
 DIRS = {str(p) for n in FILES for p in PurePosixPath(n).parents}
 HEX = re.compile(r"[0-9a-f]{64}")
@@ -67,7 +75,7 @@ def installed(root, rev):
     path = root / "versions" / revision(rev)
     private_directory(path)
     m = json.loads(read_regular(path / "manifest.json", 8192))
-    require(m["archive"] == rev and set(m["files"]) == FILES, "invalid manifest")
+    require(m["archive"] == rev and set(m["files"]) in (FILES, LEGACY_FILES), "invalid manifest")
     for n, sha in m["files"].items():
         p = path / n
         require(p.resolve() == p, "symlink in installation")
@@ -111,7 +119,7 @@ def install(root, archive, rev):
                 target.write_bytes(data)
                 target.chmod(0o700 if n == "bin/goreecloud-notify" else 0o600)
                 contents[n] = digest(data)
-        require(set(contents) == FILES, "archive missing required files")
+        require(set(contents) in (FILES, LEGACY_FILES), "archive missing required files")
         write_atomic(stage / "manifest.json", json.dumps({"archive": rev, "files": contents}).encode())
         os.rename(stage, dest)
         installed(root, rev)
@@ -150,7 +158,7 @@ def main():
         elif a.action == "remove":
             require(active(root) != a.sha256, "cannot remove active version")
             path = installed(root, a.sha256)
-            require(set(p.relative_to(path).as_posix() for p in path.rglob("*") if p.is_file()) == FILES | {"manifest.json"},
+            require(set(p.relative_to(path).as_posix() for p in path.rglob("*") if p.is_file()) in (FILES | {"manifest.json"}, LEGACY_FILES | {"manifest.json"}),
                     "unexpected files; refusing removal")
             shutil.rmtree(path)
             print("Removed inactive version", a.sha256)
