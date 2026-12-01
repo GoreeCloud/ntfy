@@ -100,7 +100,7 @@ ApplicationWindow {
             Button {
                 text: "Add subscription"
                 enabled: /^[A-Za-z0-9_-]{1,64}$/.test(newTopicName.text.trim()) &&
-                    topicManager.names.length < 8 && topicManager.names.indexOf(newTopicName.text.trim()) < 0
+                    topicManager.names.length < notify.topicLimit && topicManager.names.indexOf(newTopicName.text.trim()) < 0
                 onClicked: {
                     topicManager.names = topicManager.names.concat([newTopicName.text.trim()])
                     newTopicName.clear()
@@ -276,7 +276,7 @@ ApplicationWindow {
                     }
                     ColumnLayout {
                         Layout.preferredWidth: 170
-                        Label { text: "Topics (up to 8)"; color: GoreeTokens.softText }
+                        Label { text: "Topics (up to " + notify.topicLimit + ")"; color: GoreeTokens.softText }
                         TextField {
                             Layout.fillWidth: true
                             id: topicInput

@@ -34,7 +34,7 @@ def run_fixture(run_client, background=False, basic=False):
         lock = threading.Lock()
         finish = threading.Event()
         stamp = int(time.time())
-        account_names = set(("alpha","beta","gamma","delta","epsilon","zeta","redirect","denied"))
+        account_names = set(("alpha","beta","gamma","delta","epsilon","zeta","redirect","denied","extra1","extra2","extra3","extra4","extra5","extra6","extra7"))
 
         def frame(topic, mid, event="message", body=""):
             return json.dumps({"event": event, "topic": topic, "id": mid,
@@ -111,6 +111,7 @@ def run_fixture(run_client, background=False, basic=False):
                 names = {"/alpha/json": "alpha", "/beta/json": "beta",
                          "/gamma/json": "gamma", "/delta/json": "delta",
                          "/epsilon/json": "epsilon", "/zeta/json": "zeta"}
+                names.update({"/"+name+"/json":name for name in ['extra1', 'extra2', 'extra3', 'extra4', 'extra5', 'extra6', 'extra7']})
                 topic = names.get(path.path)
                 if not topic:
                     self.send_error(404)
@@ -240,6 +241,7 @@ def run_fixture(run_client, background=False, basic=False):
                     assert state["/redirect/json"] == 1 and state["/denied/json"] == 1
                     assert state["publish"] == 1 and state["/sink"] == 0
                     assert state["/v1/account"] >= 1 and state["/foreign/json"] == 0
+                    assert all(state[name+"_initial"] >= 1 for name in ['extra1', 'extra2', 'extra3', 'extra4', 'extra5', 'extra6', 'extra7'])
                     assert state["account_add"] == 1 and state["account_delete"] == 1
                     assert "zz-added" not in account_names
                 print("PASS native TLS trust, hostname, redirect refusal, topic isolation and publish under concurrent subscriptions")

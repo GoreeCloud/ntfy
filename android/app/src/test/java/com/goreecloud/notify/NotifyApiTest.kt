@@ -81,7 +81,7 @@ class NotifyApiTest {
     fun topicListsAreBoundedAndNeverValidPublishTargets() {
         assertEquals(listOf("alpha", "beta"), NotifyApi.topics("alpha, beta"))
         for (invalid in listOf("", "alpha,", "alpha,alpha", "alpha/other", "alpha,*",
-            (1..9).joinToString(",") { "t$it" })) rejects { NotifyApi.topics(invalid) }
+            (1..17).joinToString(",") { "t$it" })) rejects { NotifyApi.topics(invalid) }
         rejects { NotifyApi.connect("https://notify.example.com", token, "alpha,beta", "/", "POST") }
     }
     @Test fun rejectsMalformedOriginsBeforeConnectionAndNormalizesValidOnes() {
@@ -111,11 +111,11 @@ class NotifyApiTest {
 
     @Test fun rejectsOverLimitConnectionSentinelsWithoutNetwork() {
         val origin = "https://example.com"
-        val validTopics = (1..8).joinToString(",") { "t" + it + "x".repeat(62) }
+        val validTopics = (1..16).joinToString(",") { "t" + it.toString().padStart(2, '0') + "x".repeat(61) }
         assertTrue(NotifyApi.validConnection(origin, "x".repeat(256), validTopics))
         assertFalse(NotifyApi.validConnection(origin, "x".repeat(257), validTopics))
         assertFalse(NotifyApi.validConnection("https://" + "a".repeat(2041), token, "alpha"))
-        assertFalse(NotifyApi.validConnection(origin, token, "a".repeat(601)))
+        assertFalse(NotifyApi.validConnection(origin, token, "a".repeat(1101)))
     }
 
 }

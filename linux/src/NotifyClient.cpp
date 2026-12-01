@@ -1,4 +1,5 @@
 #include "NotifyClient.h"
+#include "TopicLimits.h"
 
 #include <QDBusConnection>
 #include <QDBusMessage>
@@ -151,11 +152,11 @@ void NotifyClient::setStatus(const QString &value) {
 }
 
 QStringList NotifyClient::topics(const QString &value) const {
-    if (value.size() > 600) return {};
+    if (value.size() > TopicLimits::maxListCharacters) return {};
     QStringList names = value.split(',');
     static const QRegularExpression re(QStringLiteral("^[A-Za-z0-9_-]{1,64}$"));
     QSet<QString> seen;
-    if (names.size() > 8) return {};
+    if (names.size() > TopicLimits::maxTopics) return {};
     for (auto &name : names) {
         name = name.trimmed();
         if (!re.match(name).hasMatch() || seen.contains(name)) return {};
@@ -315,10 +316,10 @@ void NotifyClient::accountRequest(const QString &method, const QString &name) {
                                     m_accountNames = names;
                     m_accountBases = bases;
                     m_accountStatus = QStringLiteral("Synced %1 account topics").arg(names.size());
-                    if (names.size() > 8) m_accountStatus += QStringLiteral(" · first 8 live");
+                    if (names.size() > TopicLimits::maxTopics) m_accountStatus += QStringLiteral(" · first %1 live").arg(TopicLimits::maxTopics);
                     if (other) m_accountStatus += QStringLiteral(" · other-server or unsupported topics retained");
                     emit accountTopicsChanged();
-                    applyTopics(names.mid(0, 8));
+                    applyTopics(names.mid(0, TopicLimits::maxTopics));
                     return;
                 }
             }

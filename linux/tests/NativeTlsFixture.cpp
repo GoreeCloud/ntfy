@@ -42,11 +42,16 @@ int main(int argc, char **argv) {
         !client.basicCredential("fixture", QString(257, 'x')).isEmpty()) return 8;
     client.setApiToken(basic ? credential : QStringLiteral("synthetic-fixture-token"));
     client.setTopic("local-only");
+    QStringList maximum;
+    for (int i=0; i<client.topicLimit(); ++i) maximum.append(QStringLiteral("t%1").arg(i));
+    if (client.topicLimit()!=16 || client.topics(maximum.join(",")).size()!=16 ||
+        !client.topics((maximum+QStringList{"overflow"}).join(",")).isEmpty()) return 13;
     bool submitted = false;
     int syncPhase = 0;
     QObject::connect(&client, &NotifyClient::accountTopicsChanged, &app, [&]() {
         if (mode != "trusted" || !client.accountSynced()) return;
         if (syncPhase == 1 && client.accountTopics().contains("zz-added")) {
+            if (client.accountTopics().size() != 16) { app.exit(12); return; }
             syncPhase = 2;
             QTimer::singleShot(0, &client, [&]() { client.removeAccountTopic("zz-added"); });
         } else if (syncPhase == 2 && !client.accountTopics().contains("zz-added")) {
@@ -59,7 +64,8 @@ int main(int argc, char **argv) {
             });
         }
     });
-    QObject::connect(&client, &NotifyClient::messagesChanged, &app, [&]() {
+    auto checkMessages = [&]() {
+        if (submitted) return;
         if (mode != "trusted") {
             if (!client.messages().isEmpty()) app.exit(3);
             return;
@@ -78,7 +84,10 @@ int main(int argc, char **argv) {
         }
         if (!submitted && ids == QSet<QString>{"a1", "a2", "b1", "b2"}) {
             if (!client.liveTopics().contains("beta") || client.liveTopics().contains("denied") || client.liveTopics().contains("redirect")) { app.exit(8); return; }
-            if (!client.accountSynced() || client.accountTopics().size() != 8 || client.accountTopics().contains("foreign") || client.accountTopics().contains("local-only")) { app.exit(11); return; }
+            if (!client.accountSynced() || client.accountTopics().size() != 15 || client.accountTopics().contains("foreign") || client.accountTopics().contains("local-only")) { app.exit(11); return; }
+            for (const auto &name : client.accountTopics()) {
+                if (name != "denied" && name != "redirect" && !client.liveTopics().contains(name)) return;
+            }
             submitted = true;
             if (client.unreadCount() != 4) { app.exit(9); return; }
             client.toggleMark("alpha", "a1", false);
@@ -92,7 +101,9 @@ int main(int argc, char **argv) {
             if (!client.validTags("fixture,backup") || client.validTags("a,a") || client.filterMessages("backup", 1, client.messages()).size() != 4) { app.exit(10); return; }
             client.publish("beta", "Synthetic", "Native TLS publish", 4, "fixture,backup");
         }
-    });
+    };
+    QObject::connect(&client, &NotifyClient::messagesChanged, &app, checkMessages);
+    QObject::connect(&client, &NotifyClient::liveTopicsChanged, &app, checkMessages);
     QObject::connect(&client, &NotifyClient::publishSucceeded, &app, [&]() {
         if (!submitted) { app.exit(5); return; }
         syncPhase = 1;
