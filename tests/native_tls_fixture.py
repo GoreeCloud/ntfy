@@ -38,7 +38,7 @@ def run_fixture(run_client, background=False, basic=False):
         def frame(topic, mid, event="message", body=""):
             return json.dumps({"event": event, "topic": topic, "id": mid,
                                "time": stamp, "title": "Synthetic",
-                               "message": body, "priority": 3}).encode() + b"\n"
+                               "message": body, "priority": 3, "tags": ["fixture", "backup"]}).encode() + b"\n"
 
         class Handler(http.server.BaseHTTPRequestHandler):
             protocol_version = "HTTP/1.1"
@@ -144,7 +144,7 @@ def run_fixture(run_client, background=False, basic=False):
                     return
                 value = json.loads(self.rfile.read(size))
                 if value != {"topic": "beta", "title": "Synthetic",
-                             "message": "Native TLS publish", "priority": 4}:
+                             "message": "Native TLS publish", "priority": 4, "tags": ["fixture", "backup"]}:
                     with lock:
                         failures.append("incorrect publish payload")
                     self.send_error(400)

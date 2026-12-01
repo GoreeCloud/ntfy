@@ -72,11 +72,11 @@ def main():
                 assert error.code in (401, 403)
         print("PASS anonymous and unauthorized topic denied")
         docker("exec", name, "ntfy", "access", "fixture", "basic-qualification", "rw")
-        with request("/", body={"topic": "basic-qualification", "message": "synthetic basic"}, basic=password) as response:
+        with request("/", body={"topic": "basic-qualification", "message": "synthetic basic", "tags": ["backup", "family"]}, basic=password) as response:
             assert response.status == 200
             basic_id = json.load(response)["id"]
         with request("/basic-qualification/json?poll=1&since=10m", basic=password) as response:
-            assert any(json.loads(line).get("id") == basic_id for line in response if line.strip())
+            assert any((item := json.loads(line)).get("id") == basic_id and item.get("tags") == ["backup", "family"] for line in response if line.strip())
         for path, secret in [("/basic-qualification/json?poll=1", "wrong-password"), ("/unauthorized/json?poll=1", password)]:
             try:
                 with request(path, basic=secret):

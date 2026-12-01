@@ -57,11 +57,63 @@ ApplicationWindow {
             else { root.clearCredentials(); profiles.forget() }
         }
     }
+    Dialog {
+        id: topicManager
+        modal: true
+        title: "Manage subscriptions"
+        width: Math.min(420, root.width - 32)
+        standardButtons: Dialog.Ok | Dialog.Cancel
+        onNamesChanged: { var button = standardButton(Dialog.Ok); if (button) button.enabled = names.length > 0 }
+        property var names: []
+        onOpened: { names = notify.topics(topicInput.text); newTopicName.clear() }
+        onAccepted: { if (!root.connected && !profiles.busy && names.length > 0) topicInput.text = names.join(",") }
+        ColumnLayout {
+            width: parent.width
+            Label {
+                text: "Edit local subscriptions. This does not create server permissions."
+                wrapMode: Text.Wrap
+                Layout.fillWidth: true
+            }
+            Repeater {
+                model: topicManager.names
+                delegate: RowLayout {
+                    required property string modelData
+                    Layout.fillWidth: true
+                    Label { text: "#" + modelData; textFormat: Text.PlainText; Layout.fillWidth: true; elide: Text.ElideRight }
+                    Button {
+                        text: "Remove"
+                        enabled: topicManager.names.length > 1
+                        onClicked: {
+                            var name = modelData
+                            topicManager.names = topicManager.names.filter(function(v) { return v !== name })
+                        }
+                    }
+                }
+            }
+            TextField {
+                id: newTopicName
+                Layout.fillWidth: true
+                placeholderText: "New topic name"
+                Accessible.name: "New subscription topic"
+                maximumLength: 65
+            }
+            Button {
+                text: "Add subscription"
+                enabled: /^[A-Za-z0-9_-]{1,64}$/.test(newTopicName.text.trim()) &&
+                    topicManager.names.length < 8 && topicManager.names.indexOf(newTopicName.text.trim()) < 0
+                onClicked: {
+                    topicManager.names = topicManager.names.concat([newTopicName.text.trim()])
+                    newTopicName.clear()
+                }
+            }
+        }
+    }
+
     property string selectedPublishTopic: ""
     property string publishStatus: ""
     property var subscribedTopics: notify.topics(topicInput.text)
     property var filteredMessages: notify.filterMessages(searchInput.text, minimumPriority.currentIndex + 1, notify.messages, topicFilter.currentIndex > 0 ? topicFilter.currentText : "", inboxMode.currentText)
-    onConnectedChanged: if (!connected) { notify.desktopAlertsEnabled = false; notify.alertMinimum = 1; for (var i = 0; i < root.subscribedTopics.length; ++i) notify.setMuted(root.subscribedTopics[i], false); searchInput.clear(); inboxMode.currentIndex = 0; minimumPriority.currentIndex = 0; topicFilter.currentIndex = 0; publishTarget.currentIndex = -1; selectedPublishTopic = ""; noticeTitle.clear(); noticeBody.clear(); noticePriority.currentIndex = 2; publishStatus = "" }
+    onConnectedChanged: if (!connected) { notify.desktopAlertsEnabled = false; notify.alertMinimum = 1; for (var i = 0; i < root.subscribedTopics.length; ++i) notify.setMuted(root.subscribedTopics[i], false); searchInput.clear(); inboxMode.currentIndex = 0; minimumPriority.currentIndex = 0; topicFilter.currentIndex = 0; publishTarget.currentIndex = -1; selectedPublishTopic = ""; noticeTitle.clear(); noticeBody.clear(); noticeTags.clear(); noticePriority.currentIndex = 2; publishStatus = "" }
 
     onClosing: function(close) {
         if (keepInTray && trayAvailable && connected) {
@@ -72,7 +124,7 @@ ApplicationWindow {
 
     Connections {
         target: notify
-        function onPublishSucceeded() { noticeTitle.clear(); noticeBody.clear() }
+        function onPublishSucceeded() { noticeTitle.clear(); noticeBody.clear(); noticeTags.clear() }
     }
     onVisibleChanged: {
         if (!visible && connected && !(keepInTray && trayAvailable)) {
@@ -187,6 +239,12 @@ ApplicationWindow {
                             Accessible.name: "Comma-separated topics"
                             maximumLength: 601
 
+                        }
+                        Button {
+                            Layout.fillWidth: true
+                            text: "Manage topics"
+                            enabled: !root.connected && !profiles.busy
+                            onClicked: topicManager.open()
                         }
                     }
                 }
@@ -311,6 +369,15 @@ ApplicationWindow {
                         placeholderText: "What should your devices know?"
                         Accessible.name: "Notification message"
                     }
+                    TextField {
+                        id: noticeTags
+                        Layout.fillWidth: true
+                        enabled: root.connected && notify.liveTopics.length > 0 && !notify.publishing
+                        maximumLength: 264
+                        placeholderText: "Tags (optional, comma-separated)"
+                        Accessible.name: "Notification tags"
+                    }
+                    Label { visible: !notify.validTags(noticeTags.text); text: "Use up to 8 unique tags"; color: GoreeTokens.text; wrapMode: Text.Wrap; Layout.fillWidth: true }
                     Label { text: "Priority"; color: GoreeTokens.softText }
                     ComboBox {
                         id: noticePriority
@@ -323,9 +390,9 @@ ApplicationWindow {
                     Button {
                         Layout.fillWidth: true
                         text: notify.publishing ? "Publishing…" : "Publish notification"
-                        enabled: noticeBody.text.trim().length > 0 && root.connected && notify.liveTopics.length > 0 && !notify.publishing && notify.liveTopics.indexOf(root.selectedPublishTopic) >= 0
+                        enabled: notify.validTags(noticeTags.text) && noticeBody.text.trim().length > 0 && root.connected && notify.liveTopics.length > 0 && !notify.publishing && notify.liveTopics.indexOf(root.selectedPublishTopic) >= 0
                         onClicked: {
-                            notify.publish(root.selectedPublishTopic, noticeTitle.text, noticeBody.text, noticePriority.currentIndex + 1)
+                            notify.publish(root.selectedPublishTopic, noticeTitle.text, noticeBody.text, noticePriority.currentIndex + 1, noticeTags.text)
 
                         }
                     }
@@ -418,6 +485,7 @@ ApplicationWindow {
                                 Label { textFormat: Text.PlainText; text: "#" + modelData.topic + " · Priority " + modelData.priority; color: GoreeTokens.softText }
                                 Label { textFormat: Text.PlainText; visible: !!modelData.title; text: modelData.title || ""; font.bold: true; color: GoreeTokens.text; wrapMode: Text.Wrap; Layout.fillWidth: true }
                                 Label { textFormat: Text.PlainText; text: modelData.body; color: GoreeTokens.text; wrapMode: Text.Wrap; Layout.fillWidth: true }
+                                Label { visible: modelData.tags && modelData.tags.length > 0; textFormat: Text.PlainText; text: modelData.tags ? modelData.tags.join(" · ") : ""; color: GoreeTokens.softText; wrapMode: Text.Wrap; Layout.fillWidth: true }
                                 RowLayout {
                                     Button { text: modelData.read ? "Mark unread" : "Mark read"; onClicked: notify.toggleMark(modelData.topic, modelData.id, false) }
                                     Button { text: modelData.starred ? "Unstar" : "Star"; onClicked: notify.toggleMark(modelData.topic, modelData.id, true) }

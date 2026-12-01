@@ -14,6 +14,27 @@
 #include <QDateTime>
 #include <algorithm>
 
+namespace {
+bool tagValid(const QString &value) {
+    static const QRegularExpression re(QStringLiteral("^[A-Za-z0-9_-]{1,32}\\z"));
+    return re.match(value).hasMatch();
+}
+QStringList receiveTags(const QJsonArray &array) {
+    QStringList result;
+    for (int i = 0; i < qMin(array.size(), qsizetype(32)) && result.size() < 8; ++i) {
+        const auto tag = array.at(i).toString();
+        if (tagValid(tag) && !result.contains(tag)) result.append(tag);
+    }
+    return result;
+}
+QStringList parseTags(const QString &value) {
+    QStringList result;
+    if (value.trimmed().isEmpty()) return result;
+    for (const auto &tag : value.split(',')) result.append(tag.trimmed());
+    return result;
+}
+}
+
 NotifyClient::NotifyClient(QObject *parent) : QObject(parent) {}
 
 void NotifyClient::stop() {
@@ -268,6 +289,7 @@ void NotifyClient::startTopic(const QString &name, const QSharedPointer<StreamSt
                     {QStringLiteral("title"), item.value(QStringLiteral("title")).toString()},
                     {QStringLiteral("body"), item.value(QStringLiteral("message")).toString()},
                     {QStringLiteral("priority"), qBound(1, item.value(QStringLiteral("priority")).toInt(3), 5)},
+                    {QStringLiteral("tags"), receiveTags(item.value("tags").toArray())},
                     {QStringLiteral("read"), false}, {QStringLiteral("starred"), false}});
                 std::stable_sort(m_messages.begin(), m_messages.end(), [](const QVariant &a, const QVariant &b) {
                     return a.toMap().value(QStringLiteral("time")).toLongLong() >
@@ -306,22 +328,35 @@ void NotifyClient::startTopic(const QString &name, const QSharedPointer<StreamSt
         reply->deleteLater();
     });
 }
-void NotifyClient::publish(const QString &target, const QString &title, const QString &body, int priority) {
+bool NotifyClient::validTags(const QString &value) const {
+    if (value.size() > 263) return false;
+    const auto tags = parseTags(value);
+    QSet<QString> unique;
+    if (tags.size() > 8) return false;
+    for (const auto &tag : tags) {
+        if (!tagValid(tag) || unique.contains(tag)) return false;
+        unique.insert(tag);
+    }
+    return true;
+}
+void NotifyClient::publish(const QString &target, const QString &title, const QString &body, int priority, const QString &tags) {
     if (!m_active || publishing() || !ready()) return;
     if (!liveTopics().contains(target)) { setStatus(QStringLiteral("Choose a live publish topic")); return; }
     if (body.trimmed().isEmpty() || body.size() > 4096 || title.size() > 160 ||
-        priority < 1 || priority > 5) {
+        priority < 1 || priority > 5 || !validTags(tags)) {
         setStatus(QStringLiteral("Message fields are outside allowed limits"));
         return;
     }
     QNetworkRequest request = makeRequest(QStringLiteral("/"));
     request.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
-    const auto payload = QJsonDocument(QJsonObject{
+    QJsonObject fields{
         {QStringLiteral("title"), title},
         {QStringLiteral("message"), body},
         {QStringLiteral("topic"), target},
         {QStringLiteral("priority"), priority}
-    }).toJson(QJsonDocument::Compact);
+    };
+    if (!tags.trimmed().isEmpty()) fields.insert("tags", QJsonArray::fromStringList(parseTags(tags)));
+    const auto payload = QJsonDocument(fields).toJson(QJsonDocument::Compact);
     const quint64 epoch = m_configurationEpoch;
     auto *reply = m_network.post(request, payload);
     m_publish = reply;
@@ -364,7 +399,8 @@ QVariantList NotifyClient::filterMessages(const QString &query, int minimumPrior
         if ((topicFilter.isEmpty() || message.value(QStringLiteral("topic")).toString() == topicFilter) &&
             message.value(QStringLiteral("priority")).toInt() >= minimumPriority &&
             (term.isEmpty() || message.value(QStringLiteral("title")).toString().contains(term, Qt::CaseInsensitive) ||
-             message.value(QStringLiteral("body")).toString().contains(term, Qt::CaseInsensitive))) result.append(entry);
+             message.value(QStringLiteral("body")).toString().contains(term, Qt::CaseInsensitive) ||
+             message.value("tags").toStringList().join(",").contains(term, Qt::CaseInsensitive))) result.append(entry);
     }
     return result;
 }

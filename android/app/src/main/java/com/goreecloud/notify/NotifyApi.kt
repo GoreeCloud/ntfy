@@ -27,7 +27,8 @@ data class Notice(
     val body: String,
     val priority: Int,
     val createdAt: String,
-    val topic: String = ""
+    val topic: String = "",
+    val tags: List<String> = emptyList()
 )
 
 object NotifyApi {
@@ -203,7 +204,7 @@ object NotifyApi {
                         val time = item.optLong("time", -1)
                         if (time !in 0..253402300799L) continue
                         send(StreamEvent(topic, Notice(id, item.optString("title"), item.optString("message"),
-                            item.optInt("priority", 3).coerceIn(1, 5), java.time.Instant.ofEpochSecond(time).toString(), item.optString("topic"))))
+                            item.optInt("priority", 3).coerceIn(1, 5), java.time.Instant.ofEpochSecond(time).toString(), item.optString("topic"), receivedTags(item))))
                     }
                 }
                 close()
@@ -215,6 +216,11 @@ object NotifyApi {
         }
         awaitClose { worker.cancel(); connection.disconnect() }
     }.flowOn(Dispatchers.IO)
+
+    private fun receivedTags(item: JSONObject): List<String> {
+        val array = item.optJSONArray("tags") ?: return emptyList()
+        return NoticeTags.receive((0 until minOf(array.length(), 32)).mapNotNull { array.opt(it) as? String })
+    }
 
     suspend fun history(server: String, token: String, topic: String): List<Notice> =
         withContext(Dispatchers.IO) {
@@ -232,7 +238,8 @@ object NotifyApi {
                         body = item.optString("message"),
                         priority = item.optInt("priority", 3),
                         createdAt = java.time.Instant.ofEpochSecond(item.optLong("time")).toString(),
-                        topic = item.optString("topic")
+                        topic = item.optString("topic"),
+                        tags = receivedTags(item)
                     )
                 }.toList().distinctBy { it.id }.takeLast(50).asReversed()
             } finally {
@@ -246,10 +253,12 @@ object NotifyApi {
         topic: String,
         title: String,
         body: String,
-        priority: Int
+        priority: Int,
+        tags: String = ""
     ) = withContext(Dispatchers.IO) {
         require(body.isNotBlank() && body.length <= 4096) { "Enter a message up to 4096 characters" }
         require(title.length <= 160 && priority in 1..5) { "Invalid title or priority" }
+        val parsedTags = NoticeTags.parse(tags)
         val connection = connect(server, token, topic, "/", "POST")
         try {
             connection.doOutput = true
@@ -259,6 +268,7 @@ object NotifyApi {
                 .put("message", body)
                 .put("topic", topic)
                 .put("priority", priority)
+                .apply { if (parsedTags.isNotEmpty()) put("tags", org.json.JSONArray(parsedTags)) }
                 .toString()
             val bytes = payload.toByteArray(StandardCharsets.UTF_8)
             connection.setFixedLengthStreamingMode(bytes.size)

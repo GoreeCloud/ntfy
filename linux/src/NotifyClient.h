@@ -62,7 +62,8 @@ public:
     Q_INVOKABLE bool validConnection(const QString &server, const QString &token, const QString &topicList) const;
     Q_INVOKABLE void refresh();
     Q_INVOKABLE void stop();
-    Q_INVOKABLE void publish(const QString &target, const QString &title, const QString &body, int priority);
+    Q_INVOKABLE bool validTags(const QString &value) const;
+    Q_INVOKABLE void publish(const QString &target, const QString &title, const QString &body, int priority, const QString &tags = QString());
 
 signals:
     void liveTopicsChanged();

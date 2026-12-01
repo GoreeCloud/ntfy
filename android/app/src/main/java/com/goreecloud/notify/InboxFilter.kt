@@ -7,7 +7,7 @@ internal object InboxFilter {
         return messages.filter {
             it.priority >= minimumPriority &&
                 (term.isEmpty() || it.title.contains(term, ignoreCase = true) ||
-                    it.body.contains(term, ignoreCase = true))
+                    it.body.contains(term, ignoreCase = true) || it.tags.any { tag -> tag.contains(term, ignoreCase = true) })
         }
     }
 }
