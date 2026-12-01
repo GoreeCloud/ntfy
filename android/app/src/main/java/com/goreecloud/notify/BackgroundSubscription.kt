@@ -113,7 +113,7 @@ class BackgroundSubscription : Service() {
         val stop = PendingIntent.getService(this, 2,
             Intent(this, BackgroundSubscription::class.java).setAction("com.goreecloud.notify.STOP"), pendingFlags)
         val foreground = Notification.Builder(this, "notify_background")
-            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setSmallIcon(R.drawable.gc_bell)
             .setContentTitle("GoreeCloud Notify")
             .setContentText("Private background subscription active")
             .setVisibility(Notification.VISIBILITY_PRIVATE)
@@ -172,7 +172,7 @@ class BackgroundSubscription : Service() {
                             throttle.accept(android.os.SystemClock.elapsedRealtime()) &&
                             manager.areNotificationsEnabled()) {
                             manager.notify(1702, Notification.Builder(this@BackgroundSubscription, "notify_topics")
-                                .setSmallIcon(android.R.drawable.ic_dialog_info)
+                                .setSmallIcon(R.drawable.gc_bell)
                                 .setContentTitle("GoreeCloud Notify")
                                 .setContentText("A new private notification is available.")
                                 .setVisibility(Notification.VISIBILITY_PRIVATE)

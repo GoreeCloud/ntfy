@@ -41,12 +41,19 @@ install(TARGETS goreecloud-notify
     RUNTIME DESTINATION bin
 )
 
-# An installable desktop entry without bundling Qt or unverified brand assets.
+qt_add_resources(goreecloud-notify "notify_identity"
+    PREFIX "/notify"
+    FILES assets/org.goreecloud.Notify.png
+)
+install(FILES assets/org.goreecloud.Notify.png DESTINATION share/icons/hicolor/512x512/apps)
+install(FILES assets/org.goreecloud.Notify.svg DESTINATION share/icons/hicolor/scalable/apps)
+
+# Installable desktop entry and canonical product identity.
 install(FILES packaging/org.goreecloud.Notify.desktop
     DESTINATION share/applications)
 
 install(FILES ../LICENSE ../README.md DESTINATION share/doc/goreecloud-notify)
-install(FILES ../docs/protocol.md ../docs/gc-ui-MIT.txt DESTINATION share/doc/goreecloud-notify)
+install(FILES ../docs/protocol.md ../docs/gc-ui-MIT.txt ../docs/brand-identity.md DESTINATION share/doc/goreecloud-notify)
 
 # Qualification-only executable; never installed or distributed.
 option(NOTIFY_NATIVE_TESTS "Build isolated native protocol qualification harness" OFF)

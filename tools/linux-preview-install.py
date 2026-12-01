@@ -20,6 +20,14 @@ FILES = {
     "share/doc/goreecloud-notify/README.md",
     "share/doc/goreecloud-notify/protocol.md",
     "share/doc/goreecloud-notify/gc-ui-MIT.txt",
+    "share/doc/goreecloud-notify/brand-identity.md",
+    "share/icons/hicolor/512x512/apps/org.goreecloud.Notify.png",
+    "share/icons/hicolor/scalable/apps/org.goreecloud.Notify.svg",
+}
+LEGACY_FILES = FILES - {
+    "share/doc/goreecloud-notify/brand-identity.md",
+    "share/icons/hicolor/512x512/apps/org.goreecloud.Notify.png",
+    "share/icons/hicolor/scalable/apps/org.goreecloud.Notify.svg",
 }
 DIRS = {str(p) for n in FILES for p in PurePosixPath(n).parents}
 HEX = re.compile(r"[0-9a-f]{64}")
@@ -67,7 +75,7 @@ def installed(root, rev):
     path = root / "versions" / revision(rev)
     private_directory(path)
     m = json.loads(read_regular(path / "manifest.json", 8192))
-    require(m["archive"] == rev and set(m["files"]) == FILES, "invalid manifest")
+    require(m["archive"] == rev and set(m["files"]) in (FILES, LEGACY_FILES), "invalid manifest")
     for n, sha in m["files"].items():
         p = path / n
         require(p.resolve() == p, "symlink in installation")

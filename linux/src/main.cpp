@@ -4,7 +4,8 @@
 #include <QApplication>
 #include <QSystemTrayIcon>
 #include <QMenu>
-#include <QStyle>
+#include <QIcon>
+#include <QPixmap>
 #include <QWindow>
 #include <QTimer>
 #include <QThread>
@@ -17,6 +18,11 @@ int main(int argc, char *argv[]) {
     QApplication app(argc, argv);
     QApplication::setApplicationName(QStringLiteral("GoreeCloud Notify"));
     QApplication::setOrganizationName(QStringLiteral("GoreeCloud"));
+    app.setDesktopFileName(QStringLiteral("org.goreecloud.Notify"));
+    const QPixmap brandPixmap(QStringLiteral(":/notify/assets/org.goreecloud.Notify.png"));
+    if (brandPixmap.isNull()) return 12;
+    const QIcon brandIcon(brandPixmap);
+    app.setWindowIcon(brandIcon);
 
     const bool smoke = app.arguments().contains(QStringLiteral("--smoke-test"));
     const bool traySmoke = app.arguments().contains(QStringLiteral("--tray-smoke-test"));
@@ -44,7 +50,7 @@ int main(int argc, char *argv[]) {
     if (engine.rootObjects().isEmpty()) return 1;
     auto *window = qobject_cast<QWindow *>(engine.rootObjects().first());
     if (!window) return 1;
-    QSystemTrayIcon tray(app.style()->standardIcon(QStyle::SP_MessageBoxInformation));
+    QSystemTrayIcon tray(brandIcon);
     QMenu menu;
     auto *open = menu.addAction(QStringLiteral("Open GoreeCloud Notify"));
     auto *quit = menu.addAction(QStringLiteral("Disconnect and quit"));

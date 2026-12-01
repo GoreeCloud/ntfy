@@ -60,7 +60,7 @@ class MainActivity : ComponentActivity() {
                             == PackageManager.PERMISSION_GRANTED
                     ) {
                         val notice = Notification.Builder(this, "notify_topics")
-                            .setSmallIcon(android.R.drawable.ic_dialog_info)
+                            .setSmallIcon(R.drawable.gc_bell)
                             .setContentTitle("GoreeCloud Notify")
                             .setContentText("A new private notification is available.")
                             .setVisibility(Notification.VISIBILITY_PRIVATE)
