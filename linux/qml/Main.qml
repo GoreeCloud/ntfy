@@ -291,19 +291,19 @@ ApplicationWindow {
                     ComboBox {
                         id: publishTarget
                         Layout.fillWidth: true
-                        model: root.subscribedTopics
+                        model: notify.liveTopics
                         currentIndex: -1
                         displayText: root.selectedPublishTopic === "" ? "Choose publish topic" : root.selectedPublishTopic
                         onActivated: root.selectedPublishTopic = currentText
-                        enabled: root.connected && !notify.publishing
+                        enabled: root.connected && notify.liveTopics.length > 0 && !notify.publishing
                         Accessible.name: "Publish topic"
                     }
                     Label { text: "Title (optional)"; color: GoreeTokens.softText }
-                    TextField { id: noticeTitle; enabled: root.connected && !notify.publishing; Layout.fillWidth: true; maximumLength: 160; placeholderText: "Service update"; Accessible.name: "Notification title" }
+                    TextField { id: noticeTitle; enabled: root.connected && notify.liveTopics.length > 0 && !notify.publishing; Layout.fillWidth: true; maximumLength: 160; placeholderText: "Service update"; Accessible.name: "Notification title" }
                     Label { text: "Message"; color: GoreeTokens.softText }
                     TextArea {
                         id: noticeBody
-                        enabled: root.connected && !notify.publishing
+                        enabled: root.connected && notify.liveTopics.length > 0 && !notify.publishing
                         Layout.fillWidth: true
                         Layout.fillHeight: true
                         wrapMode: TextArea.Wrap
@@ -314,7 +314,7 @@ ApplicationWindow {
                     Label { text: "Priority"; color: GoreeTokens.softText }
                     ComboBox {
                         id: noticePriority
-                        enabled: root.connected && !notify.publishing
+                        enabled: root.connected && notify.liveTopics.length > 0 && !notify.publishing
                         Layout.fillWidth: true
                         model: ["Minimum", "Low", "Default", "High", "Urgent"]
                         currentIndex: 2
@@ -323,7 +323,7 @@ ApplicationWindow {
                     Button {
                         Layout.fillWidth: true
                         text: notify.publishing ? "Publishing…" : "Publish notification"
-                        enabled: noticeBody.text.trim().length > 0 && root.connected && !notify.publishing && root.selectedPublishTopic !== ""
+                        enabled: noticeBody.text.trim().length > 0 && root.connected && notify.liveTopics.length > 0 && !notify.publishing && notify.liveTopics.indexOf(root.selectedPublishTopic) >= 0
                         onClicked: {
                             notify.publish(root.selectedPublishTopic, noticeTitle.text, noticeBody.text, noticePriority.currentIndex + 1)
 

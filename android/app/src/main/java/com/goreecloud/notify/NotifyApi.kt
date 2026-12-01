@@ -140,7 +140,7 @@ object NotifyApi {
 
     data class StreamEvent(val topic: String, val notice: Notice? = null, val open: Boolean = false,
                            val truncated: Boolean = false, val disconnected: Boolean = false,
-                           val blocked: Boolean = false)
+                           val blocked: Boolean = false, val rejectionCode: Int? = null)
 
     // A single combined ntfy URL does not reliably give a cross-topic ID cursor.
     // One independently retried stream per admitted topic; callers commit the cursor
@@ -157,7 +157,7 @@ object NotifyApi {
                             send(event)
                         }
                     } catch (e: SubscriptionBlocked) {
-                        send(StreamEvent(name, disconnected = true, blocked = true))
+                        send(StreamEvent(name, disconnected = true, blocked = true, rejectionCode = e.code))
                         break
                     } catch (e: CancellationException) { throw e }
                     catch (_: Exception) { /* no private network details in logs */ }
@@ -169,7 +169,7 @@ object NotifyApi {
         }
     }
 
-    private class SubscriptionBlocked : Exception()
+    private class SubscriptionBlocked(val code: Int) : Exception()
 
     // The connection belongs to the collection. Cancellation disconnects it,
     // including when the activity leaves STARTED or the user disconnects.
@@ -181,7 +181,7 @@ object NotifyApi {
         val worker = launch(Dispatchers.IO) {
             try {
                 val code = connection.responseCode
-                if (code in 300..399 || code in listOf(400, 401, 403, 404)) throw SubscriptionBlocked()
+                if (code in 300..399 || code in listOf(400, 401, 403, 404)) throw SubscriptionBlocked(code)
                 require(code == 200) { "Subscription rejected" }
                 var opened = false
                 BufferedInputStream(connection.inputStream).use { input ->

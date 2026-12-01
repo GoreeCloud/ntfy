@@ -27,6 +27,7 @@ void NotifyClient::stop() {
     }
     const auto streams = m_streams;
     m_streams.clear();
+    emit liveTopicsChanged();
     for (const auto &state : streams) {
         if (state->reply) {
             auto reply = state->reply;
@@ -162,19 +163,31 @@ QNetworkRequest NotifyClient::makeRequest(const QString &suffix) const {
     return request;
 }
 
+QStringList NotifyClient::liveTopics() const {
+    QStringList result;
+    for (const auto &name : topics(m_topic)) if (m_streams.contains(name) && m_streams.value(name)->online) result.append(name);
+    return result;
+}
+
 void NotifyClient::updateStreamStatus() {
     int online = 0;
     int blocked = 0;
     bool truncated = false;
+    QSet<int> codes;
     for (const auto &state : m_streams) {
         if (state->online) ++online;
-        if (state->blocked) ++blocked;
+        if (state->blocked) { ++blocked; codes.insert(state->rejectionCode); }
         truncated = truncated || state->truncated;
     }
-    setStatus(QStringLiteral("%1/%2 topics live").arg(online).arg(m_streams.size()) +
-        (blocked ? QStringLiteral(" · %1 rejected; check credentials and topic access").arg(blocked) : QString()) +
+    QString detail;
+    if (codes.contains(401)) detail += QStringLiteral(" · Authentication rejected (401)");
+    if (codes.contains(403)) detail += QStringLiteral(" · Access denied (403): credentials or topic permission");
+    if (codes.size() > (codes.contains(401) ? 1 : 0) + (codes.contains(403) ? 1 : 0)) detail += QStringLiteral(" · Subscription rejected");
+    setStatus((!online && blocked && blocked == m_streams.size() ? QStringLiteral("Sign-in failed") :
+        QStringLiteral("%1/%2 topics live").arg(online).arg(m_streams.size())) + detail +
         (online + blocked < m_streams.size() ? QStringLiteral(" · connecting/retrying") : QString()) +
         (truncated ? QStringLiteral(" · older history truncated") : QString()));
+    emit liveTopicsChanged();
 }
 
 void NotifyClient::refresh() {
@@ -275,6 +288,7 @@ void NotifyClient::startTopic(const QString &name, const QSharedPointer<StreamSt
             state->frame.clear();
             state->online = false;
             const auto code = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+            state->rejectionCode = code;
             state->blocked = (code >= 300 && code <= 399) || code == 400 || code == 401 || code == 403 || code == 404;
             if (m_active) {
                 updateStreamStatus();
@@ -293,7 +307,7 @@ void NotifyClient::startTopic(const QString &name, const QSharedPointer<StreamSt
 }
 void NotifyClient::publish(const QString &target, const QString &title, const QString &body, int priority) {
     if (!m_active || publishing() || !ready()) return;
-    if (!topics(m_topic).contains(target)) { setStatus(QStringLiteral("Choose a subscribed publish topic")); return; }
+    if (!liveTopics().contains(target)) { setStatus(QStringLiteral("Choose a live publish topic")); return; }
     if (body.trimmed().isEmpty() || body.size() > 4096 || title.size() > 160 ||
         priority < 1 || priority > 5) {
         setStatus(QStringLiteral("Message fields are outside allowed limits"));
