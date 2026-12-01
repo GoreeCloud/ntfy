@@ -119,7 +119,7 @@ def install(root, archive, rev):
                 target.write_bytes(data)
                 target.chmod(0o700 if n == "bin/goreecloud-notify" else 0o600)
                 contents[n] = digest(data)
-        require(set(contents) == FILES, "archive missing required files")
+        require(set(contents) in (FILES, LEGACY_FILES), "archive missing required files")
         write_atomic(stage / "manifest.json", json.dumps({"archive": rev, "files": contents}).encode())
         os.rename(stage, dest)
         installed(root, rev)
@@ -158,7 +158,7 @@ def main():
         elif a.action == "remove":
             require(active(root) != a.sha256, "cannot remove active version")
             path = installed(root, a.sha256)
-            require(set(p.relative_to(path).as_posix() for p in path.rglob("*") if p.is_file()) == FILES | {"manifest.json"},
+            require(set(p.relative_to(path).as_posix() for p in path.rglob("*") if p.is_file()) in (FILES | {"manifest.json"}, LEGACY_FILES | {"manifest.json"}),
                     "unexpected files; refusing removal")
             shutil.rmtree(path)
             print("Removed inactive version", a.sha256)
