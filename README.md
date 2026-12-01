@@ -7,7 +7,7 @@ Native Android and Linux clients for a user-managed [ntfy](https://ntfy.sh/) ser
 - Android: Kotlin and Jetpack Compose, GoreeCloud UI Material 3 Expressive theme and floating navigation. See [native interface refresh](docs/android-modern-ui.md).
 - Linux: Qt Quick 6.12 and D-Bus desktop notifications.
 - Connect explicitly to an HTTPS origin using an ntfy username/password or scoped access token, select up to eight comma-separated topics, receive independent live JSON streams with initial ten-minute replay and reconnect cursor (up to 50 displayed), and publish text with a title and priority to an explicitly selected subscribed topic.
-- Opt-in generic OS alerts while the application is active. Tokens and inbox are session-memory only; no telemetry, Firebase, third-party relay, or automatic URL/action execution.
+- Opt-in generic OS alerts while the application is active. Inbox content and alert consent are session-memory only; Android remembers successful login in Keystore-encrypted local storage; no telemetry, Firebase, third-party relay, or automatic URL/action execution.
 - Both clients use ntfy JSON streaming and JSON publish, not a separate GoreeCloud server. Reconnect retries are capped at 30 seconds; cached replay depends on server retention. Optional session-only Android foreground service and Linux system tray reception, off by default; no guaranteed background delivery or restart after process death. CI preserves a debug APK and Linux install tree with checksums; Linux needs a compatible Qt runtime.
 
 ## Build
@@ -35,7 +35,7 @@ For repeated local Preview installs, `tools/sign-preview.sh input.apk output.apk
 
 Subscriptions use up to eight independent ntfy streams, per-topic replay cursors, and one bounded 50-message inbox. Topic filters are local; terminal authorization or route rejection stops retrying that topic until a new subscription session, without stopping other subscriptions. Reconnect replay depends on server retention. No automatic cross-topic publishing.
 
-Optional explicit connection-profile storage: Android Keystore encrypted no-backup file; Linux desktop Secret Service via libsecret. Both default to memory-only, require explicit save/load/forget, never autoconnect and have no plaintext fallback. Linux requires an available trusted keyring service and provider-dependent storage protections. No persistent inbox history.
+Android remembers a successful sign-in in a separate Keystore-encrypted no-backup login record and reconnects when reopened, until explicit sign-out removes it. An optional manual profile remains separate and never auto-connects. Linux desktop Secret Service via libsecret remains explicit save/load/forget, memory-only by default. Neither has a plaintext fallback. Linux requires an available trusted keyring service and provider-dependent storage protections. No persistent inbox history.
 
 ### Preview signing recovery
 
@@ -61,4 +61,4 @@ Install updates beside the old version, activate using the exact previous digest
 
 ### Sign in
 
-Username and password are the default authentication method. The prefilled GoreeCloud HTTPS ntfy origin is editable; no connection occurs until the user explicitly signs in. Access token remains an alternative. Both subscribe and publish use the selected authentication method over verified HTTPS; redirects are refused, and rejected topics stop retrying. Existing token profiles still load. Saving credentials is explicit and uses Android Keystore or Linux Secret Service; forgetting a local profile does not change the server password or revoke server tokens. Password mode uses HTTP Basic authentication, not GoreeCloud Identity SSO. Use a scoped token when least privilege is preferable. No real credentials are required for the isolated test suites.
+Username and password are the default authentication method. The prefilled GoreeCloud HTTPS ntfy origin is editable; first connection requires explicit sign-in; Android restores an already accepted remembered login on reopen. Access token remains an alternative. Both subscribe and publish use the selected authentication method over verified HTTPS; redirects are refused, and rejected topics stop retrying. Existing token profiles still load. Android remembers successful sign-in using Android Keystore; optional manual profiles and Linux Secret Service saves are explicit; forgetting a local profile does not change the server password or revoke server tokens. Password mode uses HTTP Basic authentication, not GoreeCloud Identity SSO. Use a scoped token when least privilege is preferable. No real credentials are required for the isolated test suites.

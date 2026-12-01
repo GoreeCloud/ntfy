@@ -118,7 +118,7 @@ class BackgroundSubscription : Service() {
             .setContentText("Private background subscription active")
             .setVisibility(Notification.VISIBILITY_PRIVATE)
             .setOngoing(true).setContentIntent(open)
-            .addAction(Notification.Action.Builder(null, "Disconnect", stop).build()).build()
+            .addAction(Notification.Action.Builder(null, "Stop background", stop).build()).build()
         try {
             if (Build.VERSION.SDK_INT >= 34) {
                 startForeground(1701, foreground, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)

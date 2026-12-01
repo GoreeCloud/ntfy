@@ -58,7 +58,7 @@ internal object BackgroundQualification {
             check(notification.flags and Notification.FLAG_ONGOING_EVENT != 0)
             check(notification.visibility == Notification.VISIBILITY_PRIVATE)
             check(notification.extras.getCharSequence(Notification.EXTRA_TEXT).toString() == "Private background subscription active")
-            check(notification.actions.size == 1 && notification.actions[0].title.toString() == "Disconnect")
+            check(notification.actions.size == 1 && notification.actions[0].title.toString() == "Stop background")
             // Finish activity, not the service. The fixture delays the first message.
             onMain { activity?.finish() }
             await("activity did not finish") { activity?.isDestroyed == true }

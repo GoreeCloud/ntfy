@@ -19,6 +19,46 @@ class ProfileQualification : Instrumentation() {
         val result = Bundle()
         val context = targetContext
         val mode = options.getString("fixtureMode")
+        if (context.packageName == "com.goreecloud.notify.qualification" &&
+            mode in setOf("login-write", "login-read", "login-clear", "login-absent")) {
+            val ok = runCatching {
+                val active = ProfileStore(context, "active-login")
+                val manual = ProfileStore(context)
+                val credential = NotifyApi.basicCredential("fixture", "synthetic login password")
+                val candidate = ConnectionProfile("https://notify.example.invalid", credential, "alpha,beta")
+                val file = File(context.noBackupFilesDir, "notify-active-login.v1")
+                val alias = "goreecloud.notify.active-login.v1"
+                when (mode) {
+                    "login-write" -> {
+                        check(active.loadOrNull() == null)
+                        manual.save(ConnectionProfile(candidate.server, "manual-fixture-token", "manual"))
+                        active.save(candidate)
+                        check(!String(file.readBytes(), Charsets.ISO_8859_1).contains(credential))
+                        check(!String(file.readBytes(), Charsets.ISO_8859_1).contains("synthetic login password"))
+                    }
+                    "login-read" -> {
+                        val value = checkNotNull(active.loadOrNull())
+                        check(value.server == candidate.server && value.token == credential && value.topics == candidate.topics)
+                        check(manual.load().token == "manual-fixture-token")
+                    }
+                    "login-clear" -> {
+                        active.forget()
+                        check(active.loadOrNull() == null)
+                        check(!KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.containsAlias(alias))
+                        check(manual.load().token == "manual-fixture-token")
+                    }
+                    "login-absent" -> {
+                        check(active.loadOrNull() == null && !file.exists())
+                        check(!KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.containsAlias(alias))
+                        check(manual.load().token == "manual-fixture-token")
+                        manual.forget()
+                    }
+                }
+            }.onFailure { result.putString("failure", it.javaClass.simpleName) }.isSuccess
+            result.putString("stream", if (ok) "PASS: remembered login $mode" else "FAIL: remembered login $mode")
+            finish(if (ok) Activity.RESULT_OK else Activity.RESULT_CANCELED, result)
+            return
+        }
         if (context.packageName == "com.goreecloud.notify.qualification" && mode in setOf("consent-denied", "consent-active", "consent-cleared", "channel-blocked")) {
             val ok = runCatching { ConsentQualification.verify(this, mode!!) }
                 .onFailure { result.putString("failure", it.javaClass.simpleName) }.isSuccess
