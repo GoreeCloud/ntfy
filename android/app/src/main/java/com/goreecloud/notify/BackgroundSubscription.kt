@@ -24,7 +24,8 @@ internal object BackgroundSession {
     class Config(val server: String, val token: String, val topic: String, val alerts: Boolean,
                  val mutedTopics: Set<String> = emptySet(), val alertMinimum: Int = 1)
     data class State(val active: Boolean = false, val status: String = "Disconnected",
-                     val messages: List<Notice> = emptyList())
+                     val messages: List<Notice> = emptyList(), val liveTopics: Set<String> = emptySet(),
+                     val rejected: Map<String, Int> = emptyMap())
     private val mutable = MutableStateFlow(State())
     val state = mutable.asStateFlow()
     private var startingOrRunning = false
@@ -53,8 +54,9 @@ internal object BackgroundSession {
         }
     }
 
-    fun update(status: String, messages: List<Notice> = mutable.value.messages) {
-        if (config != null) mutable.value = State(true, status, messages)
+    fun update(status: String, messages: List<Notice> = mutable.value.messages,
+               liveTopics: Set<String> = mutable.value.liveTopics, rejected: Map<String, Int> = mutable.value.rejected) {
+        if (config != null) mutable.value = State(true, status, messages, liveTopics.toSet(), rejected.toMap())
     }
 
     fun clear() {
@@ -146,7 +148,7 @@ class BackgroundSubscription : Service() {
             val cursors = mutableMapOf<String, String>()
             val online = mutableSetOf<String>()
             val truncated = mutableSetOf<String>()
-            val blocked = mutableSetOf<String>()
+            val blocked = mutableMapOf<String, Int>()
             val count = NotifyApi.topics(config.topic).size
             val start = java.time.Instant.now().epochSecond
             val throttle = AlertThrottle()
@@ -157,12 +159,9 @@ class BackgroundSubscription : Service() {
                     if (event.truncated) truncated.add(event.topic)
                 }
                 if (event.disconnected) online.remove(event.topic)
-                if (event.blocked) blocked.add(event.topic)
-                val status = "Background: ${online.size}/$count topics live" +
-                    (if (blocked.isNotEmpty()) " · ${blocked.size} rejected; disconnect to change settings" else "") +
-                    (if (online.size + blocked.size < count) " · connecting/retrying" else "") +
-                    (if (truncated.isNotEmpty()) " · older history truncated" else "")
-                BackgroundSession.update(status)
+                if (event.blocked) blocked[event.topic] = event.rejectionCode ?: 400
+                val status = "Background: " + SubscriptionState.status(count, online, blocked, truncated.isNotEmpty())
+                BackgroundSession.update(status, liveTopics = online, rejected = blocked)
                 event.notice?.let { notice ->
                     if (seen.add(notice.topic + ":" + notice.id)) {
                         cursors[notice.topic] = notice.id

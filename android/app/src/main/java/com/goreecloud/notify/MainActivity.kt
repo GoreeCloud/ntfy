@@ -81,30 +81,53 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
     var profileBusy by remember { mutableStateOf(false) }
     var profileAction by remember { mutableStateOf("") }
     val background by BackgroundSession.state.collectAsState()
-    var server by remember { mutableStateOf(BackgroundSession.config?.server ?: "") }
-    var token by remember { mutableStateOf(BackgroundSession.config?.token ?: "") }
+    var server by remember { mutableStateOf(BackgroundSession.config?.server ?: "https://ntfy.goreecloud.com") }
+    val initialCredential = remember { BackgroundSession.config?.token.orEmpty() }
+    val initialBasic = remember { NotifyApi.basicParts(initialCredential) }
+    var passwordMode by remember { mutableStateOf(initialBasic != null || initialCredential.isEmpty()) }
+    var username by remember { mutableStateOf(initialBasic?.first.orEmpty()) }
+    var password by remember { mutableStateOf(initialBasic?.second.orEmpty()) }
+    var accessToken by remember { mutableStateOf(if (initialBasic == null) initialCredential else "") }
+    val token = if (passwordMode) runCatching { NotifyApi.basicCredential(username, password) }.getOrDefault("") else accessToken.takeIf { it.all { c -> c.code in 33..126 } }.orEmpty()
+    fun clearCredentials() { username = ""; password = ""; accessToken = "" }
+    fun loadCredential(value: String) {
+        val basic = NotifyApi.basicParts(value)
+        clearCredentials()
+        passwordMode = basic != null
+        if (basic != null) { username = basic.first; password = basic.second } else accessToken = value
+    }
     var topic by remember { mutableStateOf(BackgroundSession.config?.topic ?: "general") }
     val subscribed = remember(topic) { runCatching { NotifyApi.topics(topic) }.getOrDefault(emptyList()) }
     var publishTopic by remember(topic) { mutableStateOf("") }
     var filterTopic by remember(topic) { mutableStateOf("") }
     var title by remember { mutableStateOf("") }
     var body by remember { mutableStateOf("") }
+    var draftTags by remember { mutableStateOf("") }
+    var newTopic by remember { mutableStateOf("") }
+    val validTags = remember(draftTags) { runCatching { NoticeTags.parse(draftTags) }.isSuccess }
     var priority by remember { mutableIntStateOf(3) }
     var status by remember { mutableStateOf(BackgroundSession.state.value.takeIf { it.active }?.status ?: "Connect to your private notification server") }
     var messages by remember { mutableStateOf<List<Notice>>(emptyList()) }
     var search by remember { mutableStateOf("") }
     var minimumPriority by remember { mutableIntStateOf(1) }
-    val filtered = remember(messages, search, minimumPriority, filterTopic) { InboxFilter.apply(messages, search, minimumPriority).filter { filterTopic.isEmpty() || it.topic == filterTopic } }
+    var marks by remember { mutableStateOf(InboxMarks()) }
+    var inboxMode by remember { mutableStateOf("All") }
+    LaunchedEffect(messages) { marks = marks.retain(messages) }
+    val unreadCount = messages.count { InboxMarks.key(it) !in marks.read }
+    val filtered = remember(messages, search, minimumPriority, filterTopic, marks, inboxMode) {
+        marks.filter(InboxFilter.apply(messages, search, minimumPriority).filter { filterTopic.isEmpty() || it.topic == filterTopic }, inboxMode)
+    }
     var sending by remember { mutableStateOf(false) }
     var publishJob by remember { mutableStateOf<Job?>(null) }
     var sessionEpoch by remember { mutableLongStateOf(0L) }
     var publishStatus by remember { mutableStateOf("") }
     fun clearSessionDraft() {
+        marks = InboxMarks(); inboxMode = "All"
         sessionEpoch++
         publishJob?.cancel()
         publishJob = null
         sending = false
-        title = ""; body = ""; priority = 3; publishStatus = ""
+        title = ""; body = ""; draftTags = ""; priority = 3; publishStatus = ""
     }
     var connected by remember { mutableStateOf(BackgroundSession.config != null) }
     var backgroundEnabled by remember { mutableStateOf(BackgroundSession.config != null) }
@@ -113,7 +136,14 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
     val scope = rememberCoroutineScope()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val valid = remember(server, token, topic) { NotifyApi.validConnection(server, token, topic) }
-    val ready = connected && valid
+    val requested = connected && valid
+    var foregroundLive by remember { mutableStateOf(emptySet<String>()) }
+    var foregroundRejected by remember { mutableStateOf(emptyMap<String, Int>()) }
+    val liveTopics = if (!requested) emptySet() else if (backgroundEnabled) background.liveTopics else foregroundLive
+    val rejected = if (!requested) emptyMap() else if (backgroundEnabled) background.rejected else foregroundRejected
+    val ready = requested && liveTopics.isNotEmpty()
+    val failed = requested && subscribed.isNotEmpty() && rejected.size == subscribed.size
+
 
     // Live subscription while STARTED. Keep only bounded session memory.
     var mutedTopics by remember(topic) { mutableStateOf(BackgroundSession.config?.mutedTopics ?: emptySet<String>()) }
@@ -126,7 +156,7 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
             if (!background.active) {
                 connected = false
                 clearSessionDraft()
-                token = ""
+                clearCredentials()
                 mutedTopics = emptySet(); alertMinimum = 1; alertsEnabled = false
                 search = ""; minimumPriority = 1; filterTopic = ""; publishTopic = ""
                 messages = emptyList()
@@ -137,10 +167,11 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
             }
         }
     }
-    LaunchedEffect(server, token, topic, ready, lifecycle, backgroundEnabled) {
+    LaunchedEffect(server, token, topic, requested, lifecycle, backgroundEnabled) {
         if (backgroundEnabled) return@LaunchedEffect
         messages = emptyList()
-        if (!ready) return@LaunchedEffect
+        foregroundLive = emptySet(); foregroundRejected = emptyMap()
+        if (!requested) return@LaunchedEffect
         val seen = LinkedHashSet<String>()
         val cursors = mutableMapOf<String, String>()
         val sessionStart = java.time.Instant.now().epochSecond
@@ -148,18 +179,19 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             val online = mutableSetOf<String>()
             val truncated = mutableSetOf<String>()
-            val blocked = mutableSetOf<String>()
+            val blocked = mutableMapOf<String, Int>()
+            foregroundLive = emptySet(); foregroundRejected = emptyMap()
+            try {
             NotifyApi.subscriptions(server, token, topic, cursors).collect { event ->
                 if (event.open) {
                     online.add(event.topic)
                     if (event.truncated) truncated.add(event.topic)
                 }
                 if (event.disconnected) online.remove(event.topic)
-                if (event.blocked) blocked.add(event.topic)
-                status = "${online.size}/${subscribed.size} topics live" +
-                    (if (blocked.isNotEmpty()) " · ${blocked.size} rejected; disconnect to change settings" else "") +
-                    (if (online.size + blocked.size < subscribed.size) " · connecting/retrying" else "") +
-                    (if (truncated.isNotEmpty()) " · older history truncated" else "")
+                if (event.blocked) blocked[event.topic] = event.rejectionCode ?: 400
+                foregroundLive = online.toSet()
+                foregroundRejected = blocked.toMap()
+                status = SubscriptionState.status(subscribed.size, online, blocked, truncated.isNotEmpty())
                 event.notice?.let { notice ->
                     if (seen.add(notice.topic + ":" + notice.id)) {
                         cursors[notice.topic] = notice.id
@@ -172,6 +204,7 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
                     }
                 }
             }
+            } finally { foregroundLive = emptySet() }
         }
     }
 
@@ -213,6 +246,15 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
                             Text("Inbox", style = MaterialTheme.typography.headlineLarge)
                             Text(if (ready) "${filtered.size} of ${messages.size} recent notifications" else "Private notifications, in one place.",
                                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            if (messages.isNotEmpty()) {
+                                Text("$unreadCount unread · Session only", style = MaterialTheme.typography.labelLarge)
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    listOf("All", "Unread", "Starred").forEach { mode ->
+                                        FilterChip(selected = inboxMode == mode, onClick = { inboxMode = mode }, label = { Text(mode) })
+                                    }
+                                }
+                                TextButton(enabled = unreadCount > 0, onClick = { marks = marks.markAll(messages) }) { Text("Mark all read") }
+                            }
                             if (ready) {
                                 Button(onClick = { page = "compose" }, modifier = Modifier.fillMaxWidth()) {
                                     Icon(painterResource(R.drawable.gc_plus), null)
@@ -229,16 +271,20 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
             Text("Minimum priority: $minimumPriority")
             Slider(value = minimumPriority.toFloat(), onValueChange = { minimumPriority = it.toInt() },
                 valueRange = 1f..5f, steps = 3)
-            OutlinedButton(onClick = { search = ""; minimumPriority = 1; filterTopic = "" }) { Text("Clear filters") }
+            OutlinedButton(onClick = { search = ""; minimumPriority = 1; filterTopic = ""; inboxMode = "All" }) { Text("Clear filters") }
 
                                 }
                             }
-            if (!ready) {
+            if (failed) {
+                NotifyEmptyState("Sign-in failed", "No topic was accepted. Check the account and topic permission in Settings.", R.drawable.gc_bell) { Button(onClick = { page = "settings" }) { Text("Review connection") } }
+            } else if (requested && !ready && messages.isEmpty()) {
+                NotifyEmptyState("Waiting for connection", "No subscription has been confirmed yet.", R.drawable.gc_bell) { OutlinedButton(onClick = { page = "settings" }) { Text("Connection settings") } }
+            } else if (!requested) {
                 NotifyEmptyState("Your inbox is ready", "Connect to your private notification server to start receiving messages.", R.drawable.gc_bell) { Button(onClick = { page = "settings" }) { Text("Set up connection") } }
             } else if (messages.isEmpty()) {
                 NotifyEmptyState("No notifications yet", "Messages will appear here after they are received. Check the connection status above.", R.drawable.gc_bell) {}
             } else if (filtered.isEmpty()) {
-                NotifyEmptyState("No matching notifications", "Try clearing the search or filters.", R.drawable.gc_list) { TextButton(onClick = { search = ""; filterTopic = ""; minimumPriority = 1 }) { Text("Clear filters") } }
+                NotifyEmptyState("No matching notifications", "Try clearing the search or filters.", R.drawable.gc_list) { TextButton(onClick = { search = ""; filterTopic = ""; minimumPriority = 1; inboxMode = "All" }) { Text("Clear filters") } }
             } else {
                 filtered.forEach { notice ->
                     Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
@@ -248,7 +294,18 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
                                 Text(notice.title, style = MaterialTheme.typography.titleMedium)
                             }
                             Text(notice.body, style = MaterialTheme.typography.bodyMedium)
+                            if (notice.tags.isNotEmpty()) Text(notice.tags.joinToString(" · ") { "#$it" },
+                                style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
                             Text(notice.createdAt, style = MaterialTheme.typography.labelSmall)
+                            val key = InboxMarks.key(notice)
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                TextButton(onClick = { marks = marks.toggleRead(notice) }) {
+                                    Text(if (key in marks.read) "Mark unread" else "Mark read")
+                                }
+                                TextButton(onClick = { marks = marks.toggleStar(notice) }) {
+                                    Text(if (key in marks.starred) "Unstar" else "Star")
+                                }
+                            }
                         }
                     }
                 }
@@ -258,30 +315,49 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
                             Text("Topics", style = MaterialTheme.typography.headlineLarge)
                             Text("Manage your subscription topics.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                             NotifyPanel {
-                                Text(if (connected) "Session topics" else "Configured topics", style = MaterialTheme.typography.titleMedium)
+                                Text(if (requested) "Session topics" else "Configured topics", style = MaterialTheme.typography.titleMedium)
                                 if (subscribed.isEmpty()) Text("Enter valid topic names in Settings.")
                                 subscribed.forEach { name ->
                                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                         Icon(painterResource(R.drawable.gc_bell), null, tint = MaterialTheme.colorScheme.primary)
                                         Spacer(Modifier.width(12.dp))
-                                        Text("#$name", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+                                        Column(Modifier.weight(1f)) {
+                                            Text("#$name", style = MaterialTheme.typography.bodyLarge)
+                                            Text(when {
+                                                name in rejected -> SubscriptionState.reason(rejected.getValue(name))
+                                                name in liveTopics -> "Live"
+                                                requested -> "Connecting / retrying"
+                                                else -> "Not connected"
+                                            }, style = MaterialTheme.typography.bodySmall)
+                                        }
+                                        if (!connected && !profileBusy) TextButton(enabled = subscribed.size > 1,
+                                            onClick = { topic = subscribed.filter { it != name }.joinToString(",") }) { Text("Remove") }
                                     }
                                 }
+                                if (!connected && !profileBusy) {
+                                    val candidate = newTopic.trim()
+                                    OutlinedTextField(value = newTopic, onValueChange = { newTopic = it.take(65) },
+                                        modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("Add topic") })
+                                    Button(enabled = subscribed.size < 8 && candidate !in subscribed &&
+                                        runCatching { NotifyApi.topics(candidate) == listOf(candidate) }.getOrDefault(false),
+                                        onClick = { topic = (subscribed + candidate).joinToString(","); newTopic = "" }) { Text("Add subscription") }
+                                    Text("Adding a subscription does not create server permissions.", style = MaterialTheme.typography.bodySmall)
+                                }
                                 OutlinedButton(onClick = { page = "settings" }, modifier = Modifier.fillMaxWidth()) {
-                                    Text(if (connected) "Connection settings" else "Edit topics")
+                                    Text(if (connected) "Connection settings" else "Advanced connection settings")
                                 }
                             }
-                            Text("Topic names are private to your session. Disconnect before editing subscriptions.", style = MaterialTheme.typography.bodySmall)
+                            Text("Topic names are private to your session. Sign out before editing subscriptions.", style = MaterialTheme.typography.bodySmall)
                         }
                         "compose" -> {
                             Text("Compose", style = MaterialTheme.typography.headlineLarge)
                             if (!ready) {
-                                NotifyEmptyState("Connect to publish", "Choose your server and topics before sending a notification.", R.drawable.gc_plus) {
+                                NotifyEmptyState(if (failed) "Sign-in failed" else "Connect to publish", "A live subscription is required before publishing.", R.drawable.gc_plus) {
                                     Button(onClick = { page = "settings" }) { Text("Set up connection") }
                                 }
                             } else {
                                 NotifyPanel {
-            TopicSelector("Publish to", subscribed, publishTopic, !sending && ready, false) { publishTopic = it }
+            TopicSelector("Publish to", subscribed.filter { it in liveTopics }, publishTopic, !sending && ready, false) { publishTopic = it }
             OutlinedTextField(
                 value = title, onValueChange = { title = it.take(160) }, enabled = ready && !sending,
                 label = { Text("Title (optional)") }, modifier = Modifier.fillMaxWidth()
@@ -290,11 +366,15 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
                 value = body, onValueChange = { body = it.take(4096) }, enabled = ready && !sending,
                 label = { Text("Message") }, minLines = 3, modifier = Modifier.fillMaxWidth()
             )
+            OutlinedTextField(value = draftTags, onValueChange = { draftTags = it.take(264) }, enabled = ready && !sending,
+                label = { Text("Tags (optional)") }, placeholder = { Text("backup, family") },
+                supportingText = { Text("Up to 8 unique tags, letters, numbers, hyphens or underscores.") },
+                isError = !validTags, modifier = Modifier.fillMaxWidth(), singleLine = true)
             Text("Priority: $priority", style = MaterialTheme.typography.bodyMedium)
             Slider(value = priority.toFloat(), onValueChange = { priority = it.toInt() },
                 valueRange = 1f..5f, steps = 3, enabled = ready && !sending)
             Button(
-                enabled = ready && publishTopic in subscribed && body.isNotBlank() && !sending,
+                enabled = ready && publishTopic in liveTopics && body.isNotBlank() && validTags && !sending,
                 modifier = Modifier.fillMaxWidth(),
                 onClick = {
                     sending = true
@@ -306,10 +386,11 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
                     val draftTitle = title
                     val draftBody = body
                     val draftPriority = priority
+                    val tags = draftTags
                     publishJob = scope.launch {
                         try {
-                            NotifyApi.publish(origin, credential, target, draftTitle, draftBody, draftPriority)
-                            if (sessionEpoch == epoch) { body = ""; title = ""; publishStatus = "Notification published" }
+                            NotifyApi.publish(origin, credential, target, draftTitle, draftBody, draftPriority, tags)
+                            if (sessionEpoch == epoch) { body = ""; title = ""; draftTags = ""; publishStatus = "Notification published" }
                         } catch (e: kotlinx.coroutines.CancellationException) {
                             throw e
                         } catch (_: Exception) {
@@ -332,40 +413,57 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
                             NotifyPanel {
             Text("Connection", style = MaterialTheme.typography.titleMedium)
             OutlinedTextField(
-                value = server, onValueChange = { server = it.take(2048) }, enabled = !connected && !profileBusy,
+                value = server, onValueChange = { server = it.take(2049) }, enabled = !connected && !profileBusy,
                 label = { Text("HTTPS server URL") },
                 placeholder = { Text("https://ntfy.goreecloud.com") },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                 modifier = Modifier.fillMaxWidth(), singleLine = true
             )
+            Text("Authentication", style = MaterialTheme.typography.labelLarge)
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                FilterChip(selected = passwordMode, onClick = { if (!passwordMode) { clearCredentials(); passwordMode = true } },
+                    enabled = !connected && !profileBusy, label = { Text("Username & password") })
+                FilterChip(selected = !passwordMode, onClick = { if (passwordMode) { clearCredentials(); passwordMode = false } },
+                    enabled = !connected && !profileBusy, label = { Text("Token") })
+            }
+            if (passwordMode) {
+                OutlinedTextField(value = username, onValueChange = { username = it.take(129) },
+                    enabled = !connected && !profileBusy, label = { Text("Username") },
+                    modifier = Modifier.fillMaxWidth(), singleLine = true)
+                OutlinedTextField(value = password, onValueChange = { password = it.take(257) },
+                    enabled = !connected && !profileBusy, label = { Text("Password") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    modifier = Modifier.fillMaxWidth(), singleLine = true)
+            } else {
+                OutlinedTextField(value = accessToken, onValueChange = { accessToken = it.take(257) },
+                    enabled = !connected && !profileBusy, label = { Text("Access token") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    modifier = Modifier.fillMaxWidth(), singleLine = true)
+            }
             OutlinedTextField(
-                value = token, onValueChange = { token = it.take(256) }, enabled = !connected && !profileBusy,
-                label = { Text("Access token (memory only)") },
-                visualTransformation = PasswordVisualTransformation(),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                modifier = Modifier.fillMaxWidth(), singleLine = true
-            )
-            OutlinedTextField(
-                value = topic, onValueChange = { topic = it.take(600) }, enabled = !connected && !profileBusy,
+                value = topic, onValueChange = { topic = it.take(601) }, enabled = !connected && !profileBusy,
                 label = { Text("Topics (comma-separated, up to 8)") },
                 modifier = Modifier.fillMaxWidth(), singleLine = true
             )
             Button(modifier = Modifier.fillMaxWidth(), enabled = !profileBusy && (connected || valid), onClick = {
                 if (connected) {
                     connected = false
+                    foregroundLive = emptySet(); foregroundRejected = emptyMap()
                     clearSessionDraft()
                     if (backgroundEnabled) BackgroundSession.stop(context)
-                    token = ""; messages = emptyList(); search = ""; mutedTopics = emptySet(); alertMinimum = 1; alertsEnabled = false; minimumPriority = 1; filterTopic = ""; publishTopic = ""; status = "Disconnected"
+                    clearCredentials(); messages = emptyList(); search = ""; mutedTopics = emptySet(); alertMinimum = 1; alertsEnabled = false; minimumPriority = 1; filterTopic = ""; publishTopic = ""; status = if (failed) "Check credentials and topic access, then sign in again" else "Disconnected"
                 } else if (backgroundEnabled) {
                     connected = BackgroundSession.start(context, BackgroundSession.Config(server, token, topic, alertsEnabled, mutedTopics.toSet(), alertMinimum))
                     status = if (connected) "Starting background subscription" else "Background start blocked · check notification permission and channel"
                 } else { connected = true; status = "Connecting…" }
-            }) { Text(if (connected) "Disconnect" else "Connect") }
+            }) { Text(if (failed) "Edit sign-in details" else if (connected) "Sign out" else "Sign in") }
 
                             }
                             NotifyPanel {
             Text("Saved connection", style = MaterialTheme.typography.titleMedium)
-            Text("Save an encrypted local profile for next time. Loading never connects automatically. Forget removes the saved profile, not the server token.",
+            Text("Save an encrypted local profile for next time. Loading never connects automatically. Forget removes the saved profile, not your server credentials.",
                 style = MaterialTheme.typography.bodySmall)
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 OutlinedButton(modifier = Modifier.fillMaxWidth(), enabled = !connected && !profileBusy && valid, onClick = { profileAction = "save" }) { Text("Save") }
@@ -379,7 +477,7 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
                     text = { Text(when (action) {
                         "save" -> "Replace any existing local encrypted profile with these connection fields."
                         "load" -> "Replace the current connection fields without connecting."
-                        else -> "Delete the saved encrypted profile and its key. This does not revoke your server token."
+                        else -> "Delete the saved encrypted profile and its key. This does not change your server password or revoke a token."
                     }) },
                     confirmButton = { TextButton(onClick = {
                         profileAction = ""
@@ -391,12 +489,12 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
                                     "save" -> { withContext(Dispatchers.IO) { profileStore.save(candidate) }; status = "Encrypted profile saved" }
                                     "load" -> {
                                         val saved = withContext(Dispatchers.IO) { profileStore.load() }
-                                        server = saved.server; token = saved.token; topic = saved.topics
+                                        server = saved.server; loadCredential(saved.token); topic = saved.topics
                                         status = "Profile loaded · connect manually"
                                     }
                                     "forget" -> {
                                         withContext(Dispatchers.IO) { profileStore.forget() }
-                                        token = ""; status = "Saved profile forgotten"
+                                        clearCredentials(); status = "Saved profile forgotten"
                                     }
                                 }
                             } catch (e: kotlinx.coroutines.CancellationException) { throw e }
@@ -419,7 +517,7 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
             }
             Text(
                 "Off by default. No topic, title, " +
-                    "message or token appears in OS notifications.",
+                    "message or credential appears in OS notifications.",
                 style = MaterialTheme.typography.bodySmall
             )
             if (alertsEnabled) {
@@ -442,7 +540,7 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
                     onCheckedChange = { backgroundEnabled = it })
             }
             Text("Optional session-only service. Requires visible Android notification permission; " +
-                "stop via Disconnect in the app or ongoing notification. No restart after reboot or process death.",
+                "stop via Sign out in the app or ongoing notification. No restart after reboot or process death.",
                 style = MaterialTheme.typography.bodySmall)
             OutlinedButton(onClick = {
                 try {

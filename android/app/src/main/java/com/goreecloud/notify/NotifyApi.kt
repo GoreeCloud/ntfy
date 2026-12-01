@@ -27,7 +27,8 @@ data class Notice(
     val body: String,
     val priority: Int,
     val createdAt: String,
-    val topic: String = ""
+    val topic: String = "",
+    val tags: List<String> = emptyList()
 )
 
 object NotifyApi {
@@ -59,11 +60,36 @@ object NotifyApi {
         return output.toString(StandardCharsets.UTF_8.name())
     }
 
+    // Existing saved bearer tokens remain compatible. A Basic value contains a
+    // space, which was never valid in the old bearer-token schema.
+    internal fun basicCredential(username: String, password: String): String {
+        require(username.length in 1..128 && username.all { it.code in 33..126 && it != ':' })
+        require(password.isNotEmpty() && password.toByteArray(Charsets.UTF_8).size <= 256 &&
+            password.none { it.isISOControl() })
+        return "Basic " + java.util.Base64.getEncoder().encodeToString("$username:$password".toByteArray(Charsets.UTF_8))
+    }
+
+    internal fun basicParts(value: String): Pair<String, String>? {
+        if (!value.startsWith("Basic ")) return null
+        require(value.length <= 522)
+        val raw = java.util.Base64.getDecoder().decode(value.substring(6))
+        val decoded = raw.toString(Charsets.UTF_8)
+        val separator = decoded.indexOf(':')
+        require(separator > 0)
+        val parts = decoded.substring(0, separator) to decoded.substring(separator + 1)
+        require(basicCredential(parts.first, parts.second) == value)
+        return parts
+    }
+
+    internal fun authorization(value: String): String {
+        if (basicParts(value) != null) return value
+        require(value.length in 1..256 && value.all { it.code in 33..126 }) { "Invalid access token" }
+        return "Bearer $value"
+    }
+
     internal fun validatedOrigin(server: String, token: String, topic: String): String {
         require(server.length in 1..2048 && server.none { it.isWhitespace() || it.isISOControl() || it == '\\' })
-        require(token.length in 1..256 && token.all { it.code in 33..126 }) {
-            "Enter a private 1-256-character token with no whitespace"
-        }
+        authorization(token)
         require(topicPattern.matches(topic)) { "Invalid single topic" }
         val base = runCatching { URI(server) }.getOrNull()
             ?: throw IllegalArgumentException("Invalid HTTPS origin")
@@ -94,7 +120,7 @@ object NotifyApi {
             readTimeout = 10_000
             useCaches = false
             instanceFollowRedirects = false
-            setRequestProperty("Authorization", "Bearer $token")
+            setRequestProperty("Authorization", authorization(token))
             setRequestProperty("Accept", "application/json")
         }
     }
@@ -115,7 +141,7 @@ object NotifyApi {
 
     data class StreamEvent(val topic: String, val notice: Notice? = null, val open: Boolean = false,
                            val truncated: Boolean = false, val disconnected: Boolean = false,
-                           val blocked: Boolean = false)
+                           val blocked: Boolean = false, val rejectionCode: Int? = null)
 
     // A single combined ntfy URL does not reliably give a cross-topic ID cursor.
     // One independently retried stream per admitted topic; callers commit the cursor
@@ -132,7 +158,7 @@ object NotifyApi {
                             send(event)
                         }
                     } catch (e: SubscriptionBlocked) {
-                        send(StreamEvent(name, disconnected = true, blocked = true))
+                        send(StreamEvent(name, disconnected = true, blocked = true, rejectionCode = e.code))
                         break
                     } catch (e: CancellationException) { throw e }
                     catch (_: Exception) { /* no private network details in logs */ }
@@ -144,7 +170,7 @@ object NotifyApi {
         }
     }
 
-    private class SubscriptionBlocked : Exception()
+    private class SubscriptionBlocked(val code: Int) : Exception()
 
     // The connection belongs to the collection. Cancellation disconnects it,
     // including when the activity leaves STARTED or the user disconnects.
@@ -156,7 +182,7 @@ object NotifyApi {
         val worker = launch(Dispatchers.IO) {
             try {
                 val code = connection.responseCode
-                if (code in 300..399 || code in listOf(400, 401, 403, 404)) throw SubscriptionBlocked()
+                if (code in 300..399 || code in listOf(400, 401, 403, 404)) throw SubscriptionBlocked(code)
                 require(code == 200) { "Subscription rejected" }
                 var opened = false
                 BufferedInputStream(connection.inputStream).use { input ->
@@ -178,7 +204,7 @@ object NotifyApi {
                         val time = item.optLong("time", -1)
                         if (time !in 0..253402300799L) continue
                         send(StreamEvent(topic, Notice(id, item.optString("title"), item.optString("message"),
-                            item.optInt("priority", 3).coerceIn(1, 5), java.time.Instant.ofEpochSecond(time).toString(), item.optString("topic"))))
+                            item.optInt("priority", 3).coerceIn(1, 5), java.time.Instant.ofEpochSecond(time).toString(), item.optString("topic"), receivedTags(item))))
                     }
                 }
                 close()
@@ -190,6 +216,11 @@ object NotifyApi {
         }
         awaitClose { worker.cancel(); connection.disconnect() }
     }.flowOn(Dispatchers.IO)
+
+    private fun receivedTags(item: JSONObject): List<String> {
+        val array = item.optJSONArray("tags") ?: return emptyList()
+        return NoticeTags.receive((0 until minOf(array.length(), 32)).mapNotNull { array.opt(it) as? String })
+    }
 
     suspend fun history(server: String, token: String, topic: String): List<Notice> =
         withContext(Dispatchers.IO) {
@@ -207,7 +238,8 @@ object NotifyApi {
                         body = item.optString("message"),
                         priority = item.optInt("priority", 3),
                         createdAt = java.time.Instant.ofEpochSecond(item.optLong("time")).toString(),
-                        topic = item.optString("topic")
+                        topic = item.optString("topic"),
+                        tags = receivedTags(item)
                     )
                 }.toList().distinctBy { it.id }.takeLast(50).asReversed()
             } finally {
@@ -221,10 +253,12 @@ object NotifyApi {
         topic: String,
         title: String,
         body: String,
-        priority: Int
+        priority: Int,
+        tags: String = ""
     ) = withContext(Dispatchers.IO) {
         require(body.isNotBlank() && body.length <= 4096) { "Enter a message up to 4096 characters" }
         require(title.length <= 160 && priority in 1..5) { "Invalid title or priority" }
+        val parsedTags = NoticeTags.parse(tags)
         val connection = connect(server, token, topic, "/", "POST")
         try {
             connection.doOutput = true
@@ -234,6 +268,7 @@ object NotifyApi {
                 .put("message", body)
                 .put("topic", topic)
                 .put("priority", priority)
+                .apply { if (parsedTags.isNotEmpty()) put("tags", org.json.JSONArray(parsedTags)) }
                 .toString()
             val bytes = payload.toByteArray(StandardCharsets.UTF_8)
             connection.setFixedLengthStreamingMode(bytes.size)

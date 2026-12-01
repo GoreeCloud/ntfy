@@ -15,6 +15,11 @@ ApplicationWindow {
 
     property bool compact: width < 820
     property bool connected: false
+    property string credential: authMode.currentIndex === 0
+        ? notify.basicCredential(usernameInput.text, passwordInput.text)
+        : (/^[!-~]{1,256}$/.test(tokenInput.text) ? tokenInput.text : "")
+    function clearCredentials() { usernameInput.clear(); passwordInput.clear(); tokenInput.clear() }
+
     property bool keepInTray: false
     property string profileAction: ""
     property string profileStatus: ""
@@ -24,7 +29,11 @@ ApplicationWindow {
         function onLoaded(server, token, topics) {
             if (!root.connected) {
                 serverInput.text = server
-                tokenInput.text = token
+                root.clearCredentials()
+                var parts = notify.basicParts(token)
+                authMode.currentIndex = parts.length === 2 ? 0 : 1
+                if (parts.length === 2) { usernameInput.text = parts[0]; passwordInput.text = parts[1] }
+                else tokenInput.text = token
                 topicInput.text = topics
             }
         }
@@ -40,19 +49,71 @@ ApplicationWindow {
             wrapMode: Text.Wrap
             text: root.profileAction === "save" ? "Replace the local keyring profile with these connection fields." :
                 root.profileAction === "load" ? "Replace connection fields without connecting." :
-                "Remove the local keyring profile. This does not revoke the server token."
+                "Remove the local keyring profile. This does not change the password or revoke a token."
         }
         onAccepted: {
-            if (root.profileAction === "save") profiles.save(serverInput.text, tokenInput.text, topicInput.text)
+            if (root.profileAction === "save") profiles.save(serverInput.text, root.credential, topicInput.text)
             else if (root.profileAction === "load") profiles.load()
-            else { tokenInput.clear(); profiles.forget() }
+            else { root.clearCredentials(); profiles.forget() }
         }
     }
+    Dialog {
+        id: topicManager
+        modal: true
+        title: "Manage subscriptions"
+        width: Math.min(420, root.width - 32)
+        standardButtons: Dialog.Ok | Dialog.Cancel
+        onNamesChanged: { var button = standardButton(Dialog.Ok); if (button) button.enabled = names.length > 0 }
+        property var names: []
+        onOpened: { names = notify.topics(topicInput.text); newTopicName.clear() }
+        onAccepted: { if (!root.connected && !profiles.busy && names.length > 0) topicInput.text = names.join(",") }
+        ColumnLayout {
+            width: parent.width
+            Label {
+                text: "Edit local subscriptions. This does not create server permissions."
+                wrapMode: Text.Wrap
+                Layout.fillWidth: true
+            }
+            Repeater {
+                model: topicManager.names
+                delegate: RowLayout {
+                    required property string modelData
+                    Layout.fillWidth: true
+                    Label { text: "#" + modelData; textFormat: Text.PlainText; Layout.fillWidth: true; elide: Text.ElideRight }
+                    Button {
+                        text: "Remove"
+                        enabled: topicManager.names.length > 1
+                        onClicked: {
+                            var name = modelData
+                            topicManager.names = topicManager.names.filter(function(v) { return v !== name })
+                        }
+                    }
+                }
+            }
+            TextField {
+                id: newTopicName
+                Layout.fillWidth: true
+                placeholderText: "New topic name"
+                Accessible.name: "New subscription topic"
+                maximumLength: 65
+            }
+            Button {
+                text: "Add subscription"
+                enabled: /^[A-Za-z0-9_-]{1,64}$/.test(newTopicName.text.trim()) &&
+                    topicManager.names.length < 8 && topicManager.names.indexOf(newTopicName.text.trim()) < 0
+                onClicked: {
+                    topicManager.names = topicManager.names.concat([newTopicName.text.trim()])
+                    newTopicName.clear()
+                }
+            }
+        }
+    }
+
     property string selectedPublishTopic: ""
     property string publishStatus: ""
     property var subscribedTopics: notify.topics(topicInput.text)
-    property var filteredMessages: notify.filterMessages(searchInput.text, minimumPriority.currentIndex + 1, notify.messages, topicFilter.currentIndex > 0 ? topicFilter.currentText : "")
-    onConnectedChanged: if (!connected) { notify.desktopAlertsEnabled = false; notify.alertMinimum = 1; for (var i = 0; i < root.subscribedTopics.length; ++i) notify.setMuted(root.subscribedTopics[i], false); searchInput.clear(); minimumPriority.currentIndex = 0; topicFilter.currentIndex = 0; publishTarget.currentIndex = -1; selectedPublishTopic = ""; noticeTitle.clear(); noticeBody.clear(); noticePriority.currentIndex = 2; publishStatus = "" }
+    property var filteredMessages: notify.filterMessages(searchInput.text, minimumPriority.currentIndex + 1, notify.messages, topicFilter.currentIndex > 0 ? topicFilter.currentText : "", inboxMode.currentText)
+    onConnectedChanged: if (!connected) { notify.desktopAlertsEnabled = false; notify.alertMinimum = 1; for (var i = 0; i < root.subscribedTopics.length; ++i) notify.setMuted(root.subscribedTopics[i], false); searchInput.clear(); inboxMode.currentIndex = 0; minimumPriority.currentIndex = 0; topicFilter.currentIndex = 0; publishTarget.currentIndex = -1; selectedPublishTopic = ""; noticeTitle.clear(); noticeBody.clear(); noticeTags.clear(); noticePriority.currentIndex = 2; publishStatus = "" }
 
     onClosing: function(close) {
         if (keepInTray && trayAvailable && connected) {
@@ -63,14 +124,14 @@ ApplicationWindow {
 
     Connections {
         target: notify
-        function onPublishSucceeded() { noticeTitle.clear(); noticeBody.clear() }
+        function onPublishSucceeded() { noticeTitle.clear(); noticeBody.clear(); noticeTags.clear() }
     }
     onVisibleChanged: {
         if (!visible && connected && !(keepInTray && trayAvailable)) {
             connected = false
             notify.stop()
             notify.apiToken = ""
-            tokenInput.clear()
+            root.clearCredentials()
         }
     }
 
@@ -119,7 +180,7 @@ ApplicationWindow {
                         TextField {
                             Layout.fillWidth: true
                             id: serverInput
-                            text: ""
+                            text: "https://ntfy.goreecloud.com"
                             enabled: !root.connected && !profiles.busy
                             Accessible.name: "Server URL"
 
@@ -128,15 +189,43 @@ ApplicationWindow {
                     }
                     ColumnLayout {
                         Layout.fillWidth: true
-                        Label { text: "API token (memory only)"; color: GoreeTokens.softText }
-                        TextField {
+                        Label { text: "Authentication"; color: GoreeTokens.softText }
+                        ComboBox {
+                            id: authMode
                             Layout.fillWidth: true
-                            id: tokenInput
+                            model: ["Username & password", "Access token"]
+                            enabled: !root.connected && !profiles.busy
+                            Accessible.name: "Authentication method"
+                            onActivated: root.clearCredentials()
+                        }
+                        TextField {
+                            id: usernameInput
+                            visible: authMode.currentIndex === 0
+                            Layout.fillWidth: true
+                            enabled: !root.connected && !profiles.busy
+                            placeholderText: "Username"
+                            Accessible.name: "Username"
+                            maximumLength: 129
+                        }
+                        TextField {
+                            id: passwordInput
+                            visible: authMode.currentIndex === 0
+                            Layout.fillWidth: true
                             enabled: !root.connected && !profiles.busy
                             echoMode: TextInput.Password
-                            Accessible.name: "API token"
+                            placeholderText: "Password"
+                            Accessible.name: "Password"
+                            maximumLength: 257
+                        }
+                        TextField {
+                            id: tokenInput
+                            visible: authMode.currentIndex === 1
+                            Layout.fillWidth: true
+                            enabled: !root.connected && !profiles.busy
+                            echoMode: TextInput.Password
+                            Accessible.name: "Access token"
                             placeholderText: "Private API token"
-
+                            maximumLength: 257
                         }
                     }
                     ColumnLayout {
@@ -148,19 +237,25 @@ ApplicationWindow {
                             text: "general"
                             enabled: !root.connected && !profiles.busy
                             Accessible.name: "Comma-separated topics"
-                            maximumLength: 600
+                            maximumLength: 601
 
+                        }
+                        Button {
+                            Layout.fillWidth: true
+                            text: "Manage topics"
+                            enabled: !root.connected && !profiles.busy
+                            onClicked: topicManager.open()
                         }
                     }
                 }
                 RowLayout {
                     Layout.fillWidth: true
                     Button {
-                        text: root.connected ? "Disconnect" : "Connect"
-                        enabled: !profiles.busy && (root.connected || notify.validConnection(serverInput.text, tokenInput.text, topicInput.text))
+                        text: root.connected ? "Sign out" : "Sign in"
+                        enabled: !profiles.busy && (root.connected || notify.validConnection(serverInput.text, root.credential, topicInput.text))
                         onClicked: {
-                            if (root.connected) { root.connected = false; notify.stop(); notify.apiToken = ""; tokenInput.clear() }
-                            else { notify.serverUrl = serverInput.text; notify.topic = topicInput.text; notify.apiToken = tokenInput.text; root.connected = true; notify.refresh() }
+                            if (root.connected) { root.connected = false; notify.stop(); notify.apiToken = ""; root.clearCredentials() }
+                            else { notify.serverUrl = serverInput.text; notify.topic = topicInput.text; notify.apiToken = root.credential; root.connected = true; notify.refresh() }
                         }
                     }
                     Switch {
@@ -175,7 +270,7 @@ ApplicationWindow {
                 RowLayout {
                     Layout.fillWidth: true
                     Label { text: "Optional desktop keyring"; color: GoreeTokens.softText }
-                    Button { text: "Save"; enabled: !root.connected && !profiles.busy && root.subscribedTopics.length > 0 && tokenInput.text.length > 0; onClicked: { root.profileAction = "save"; profileConfirm.open() } }
+                    Button { text: "Save"; enabled: !root.connected && !profiles.busy && notify.validConnection(serverInput.text, root.credential, topicInput.text); onClicked: { root.profileAction = "save"; profileConfirm.open() } }
                     Button { text: "Load"; enabled: !root.connected && !profiles.busy; onClicked: { root.profileAction = "load"; profileConfirm.open() } }
                     Button { text: "Forget"; enabled: !root.connected && !profiles.busy; onClicked: { root.profileAction = "forget"; profileConfirm.open() } }
                 }
@@ -254,19 +349,19 @@ ApplicationWindow {
                     ComboBox {
                         id: publishTarget
                         Layout.fillWidth: true
-                        model: root.subscribedTopics
+                        model: notify.liveTopics
                         currentIndex: -1
                         displayText: root.selectedPublishTopic === "" ? "Choose publish topic" : root.selectedPublishTopic
                         onActivated: root.selectedPublishTopic = currentText
-                        enabled: root.connected && !notify.publishing
+                        enabled: root.connected && notify.liveTopics.length > 0 && !notify.publishing
                         Accessible.name: "Publish topic"
                     }
                     Label { text: "Title (optional)"; color: GoreeTokens.softText }
-                    TextField { id: noticeTitle; enabled: root.connected && !notify.publishing; Layout.fillWidth: true; maximumLength: 160; placeholderText: "Service update"; Accessible.name: "Notification title" }
+                    TextField { id: noticeTitle; enabled: root.connected && notify.liveTopics.length > 0 && !notify.publishing; Layout.fillWidth: true; maximumLength: 160; placeholderText: "Service update"; Accessible.name: "Notification title" }
                     Label { text: "Message"; color: GoreeTokens.softText }
                     TextArea {
                         id: noticeBody
-                        enabled: root.connected && !notify.publishing
+                        enabled: root.connected && notify.liveTopics.length > 0 && !notify.publishing
                         Layout.fillWidth: true
                         Layout.fillHeight: true
                         wrapMode: TextArea.Wrap
@@ -274,10 +369,19 @@ ApplicationWindow {
                         placeholderText: "What should your devices know?"
                         Accessible.name: "Notification message"
                     }
+                    TextField {
+                        id: noticeTags
+                        Layout.fillWidth: true
+                        enabled: root.connected && notify.liveTopics.length > 0 && !notify.publishing
+                        maximumLength: 264
+                        placeholderText: "Tags (optional, comma-separated)"
+                        Accessible.name: "Notification tags"
+                    }
+                    Label { visible: !notify.validTags(noticeTags.text); text: "Use up to 8 unique tags"; color: GoreeTokens.text; wrapMode: Text.Wrap; Layout.fillWidth: true }
                     Label { text: "Priority"; color: GoreeTokens.softText }
                     ComboBox {
                         id: noticePriority
-                        enabled: root.connected && !notify.publishing
+                        enabled: root.connected && notify.liveTopics.length > 0 && !notify.publishing
                         Layout.fillWidth: true
                         model: ["Minimum", "Low", "Default", "High", "Urgent"]
                         currentIndex: 2
@@ -286,9 +390,9 @@ ApplicationWindow {
                     Button {
                         Layout.fillWidth: true
                         text: notify.publishing ? "Publishing…" : "Publish notification"
-                        enabled: noticeBody.text.trim().length > 0 && root.connected && !notify.publishing && root.selectedPublishTopic !== ""
+                        enabled: notify.validTags(noticeTags.text) && noticeBody.text.trim().length > 0 && root.connected && notify.liveTopics.length > 0 && !notify.publishing && notify.liveTopics.indexOf(root.selectedPublishTopic) >= 0
                         onClicked: {
-                            notify.publish(root.selectedPublishTopic, noticeTitle.text, noticeBody.text, noticePriority.currentIndex + 1)
+                            notify.publish(root.selectedPublishTopic, noticeTitle.text, noticeBody.text, noticePriority.currentIndex + 1, noticeTags.text)
 
                         }
                     }
@@ -309,6 +413,17 @@ ApplicationWindow {
                         Label { text: "Inbox"; font.pixelSize: 21; font.bold: true; color: GoreeTokens.text }
                         Item { Layout.fillWidth: true }
                         Label { text: root.filteredMessages.length + " of " + notify.messages.length; color: GoreeTokens.softText }
+                    }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Label { text: notify.unreadCount + " unread · Session only"; color: GoreeTokens.softText; Layout.fillWidth: true; wrapMode: Text.Wrap }
+                        Button { text: "Mark all read"; enabled: notify.unreadCount > 0; onClicked: notify.markAllRead() }
+                    }
+                    ComboBox {
+                        id: inboxMode
+                        Layout.fillWidth: true
+                        model: ["All", "Unread", "Starred"]
+                        Accessible.name: "Inbox view"
                     }
                     TextField {
                         id: searchInput
@@ -336,7 +451,7 @@ ApplicationWindow {
                             model: ["All", "Low", "Default", "High", "Urgent"]
                             Accessible.name: "Minimum priority"
                         }
-                        Button { text: "Clear"; onClicked: { searchInput.clear(); minimumPriority.currentIndex = 0; topicFilter.currentIndex = 0 } }
+                        Button { text: "Clear"; onClicked: { searchInput.clear(); inboxMode.currentIndex = 0; minimumPriority.currentIndex = 0; topicFilter.currentIndex = 0 } }
                     }
                     Label {
                         visible: root.filteredMessages.length === 0
@@ -370,6 +485,11 @@ ApplicationWindow {
                                 Label { textFormat: Text.PlainText; text: "#" + modelData.topic + " · Priority " + modelData.priority; color: GoreeTokens.softText }
                                 Label { textFormat: Text.PlainText; visible: !!modelData.title; text: modelData.title || ""; font.bold: true; color: GoreeTokens.text; wrapMode: Text.Wrap; Layout.fillWidth: true }
                                 Label { textFormat: Text.PlainText; text: modelData.body; color: GoreeTokens.text; wrapMode: Text.Wrap; Layout.fillWidth: true }
+                                Label { visible: modelData.tags && modelData.tags.length > 0; textFormat: Text.PlainText; text: modelData.tags ? modelData.tags.join(" · ") : ""; color: GoreeTokens.softText; wrapMode: Text.Wrap; Layout.fillWidth: true }
+                                RowLayout {
+                                    Button { text: modelData.read ? "Mark unread" : "Mark read"; onClicked: notify.toggleMark(modelData.topic, modelData.id, false) }
+                                    Button { text: modelData.starred ? "Unstar" : "Star"; onClicked: notify.toggleMark(modelData.topic, modelData.id, true) }
+                                }
                             }
                         }
                     }

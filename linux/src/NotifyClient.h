@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QNetworkAccessManager>
+#include "NotifyCredential.h"
 #include <QNetworkRequest>
 #include <QObject>
 #include <QString>
@@ -21,6 +22,8 @@ class NotifyClient final : public QObject {
     Q_PROPERTY(QString apiToken READ apiToken WRITE setApiToken NOTIFY settingsChanged)
     Q_PROPERTY(QString topic READ topic WRITE setTopic NOTIFY settingsChanged)
     Q_PROPERTY(QVariantList messages READ messages NOTIFY messagesChanged)
+    Q_PROPERTY(int unreadCount READ unreadCount NOTIFY messagesChanged)
+    Q_PROPERTY(QStringList liveTopics READ liveTopics NOTIFY liveTopicsChanged)
     Q_PROPERTY(QString status READ status NOTIFY statusChanged)
     Q_PROPERTY(bool publishing READ publishing NOTIFY publishingChanged)
     Q_PROPERTY(QStringList mutedTopics READ mutedTopics NOTIFY alertPolicyChanged)
@@ -34,6 +37,10 @@ public:
     QString apiToken() const { return m_apiToken; }
     QString topic() const { return m_topic; }
     QVariantList messages() const { return m_messages; }
+    QStringList liveTopics() const;
+    int unreadCount() const;
+    Q_INVOKABLE void toggleMark(const QString &topic, const QString &id, bool star);
+    Q_INVOKABLE void markAllRead();
     QString status() const { return m_status; }
     bool publishing() const { return !m_publish.isNull(); }
     bool desktopAlertsEnabled() const { return m_desktopAlertsEnabled; }
@@ -48,14 +55,18 @@ public:
     void setApiToken(const QString &value);
     void setTopic(const QString &value);
 
-    Q_INVOKABLE QVariantList filterMessages(const QString &query, int minimumPriority, const QVariantList &source, const QString &topicFilter = QString()) const;
+    Q_INVOKABLE QVariantList filterMessages(const QString &query, int minimumPriority, const QVariantList &source, const QString &topicFilter = QString(), const QString &mode = QString()) const;
     Q_INVOKABLE QStringList topics(const QString &value) const;
+    Q_INVOKABLE QString basicCredential(const QString &user, const QString &password) const { return NotifyCredential::basic(user, password); }
+    Q_INVOKABLE QStringList basicParts(const QString &value) const { return NotifyCredential::parts(value); }
     Q_INVOKABLE bool validConnection(const QString &server, const QString &token, const QString &topicList) const;
     Q_INVOKABLE void refresh();
     Q_INVOKABLE void stop();
-    Q_INVOKABLE void publish(const QString &target, const QString &title, const QString &body, int priority);
+    Q_INVOKABLE bool validTags(const QString &value) const;
+    Q_INVOKABLE void publish(const QString &target, const QString &title, const QString &body, int priority, const QString &tags = QString());
 
 signals:
+    void liveTopicsChanged();
     void publishingChanged();
     void publishSucceeded();
     void settingsChanged();
@@ -75,6 +86,7 @@ private:
         bool online = false;
         bool truncated = false;
         bool blocked = false;
+        int rejectionCode = 0;
     };
     void startTopic(const QString &topic, const QSharedPointer<StreamState> &state);
     void updateStreamStatus();
@@ -84,10 +96,10 @@ private:
     void resetConnectionState();
     QNetworkRequest makeRequest(const QString &suffix) const;
 
-    QString m_serverUrl = QStringLiteral("https://notify.example.com");
+    QString m_serverUrl = QStringLiteral("https://ntfy.goreecloud.com");
     QString m_apiToken;
     QString m_topic = QStringLiteral("general");
-    QString m_status = QStringLiteral("Enter your server URL and token");
+    QString m_status = QStringLiteral("Sign in to your notification server");
     QVariantList m_messages;
     QNetworkAccessManager m_network;
     QHash<QString, QSharedPointer<StreamState>> m_streams;

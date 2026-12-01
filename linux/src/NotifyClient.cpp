@@ -14,6 +14,27 @@
 #include <QDateTime>
 #include <algorithm>
 
+namespace {
+bool tagValid(const QString &value) {
+    static const QRegularExpression re(QStringLiteral("^[A-Za-z0-9_-]{1,32}\\z"));
+    return re.match(value).hasMatch();
+}
+QStringList receiveTags(const QJsonArray &array) {
+    QStringList result;
+    for (int i = 0; i < qMin(array.size(), qsizetype(32)) && result.size() < 8; ++i) {
+        const auto tag = array.at(i).toString();
+        if (tagValid(tag) && !result.contains(tag)) result.append(tag);
+    }
+    return result;
+}
+QStringList parseTags(const QString &value) {
+    QStringList result;
+    if (value.trimmed().isEmpty()) return result;
+    for (const auto &tag : value.split(',')) result.append(tag.trimmed());
+    return result;
+}
+}
+
 NotifyClient::NotifyClient(QObject *parent) : QObject(parent) {}
 
 void NotifyClient::stop() {
@@ -27,6 +48,7 @@ void NotifyClient::stop() {
     }
     const auto streams = m_streams;
     m_streams.clear();
+    emit liveTopicsChanged();
     for (const auto &state : streams) {
         if (state->reply) {
             auto reply = state->reply;
@@ -136,12 +158,12 @@ bool NotifyClient::validConnection(const QString &server, const QString &token, 
         (url.port(-1) == -1 || (url.port(-1) > 0 && url.port(-1) <= 65535)) &&
         (url.path().isEmpty() || url.path() == QStringLiteral("/")) &&
         !url.hasQuery() && !url.hasFragment() && !topics(topicList).isEmpty() &&
-        !token.isEmpty() && token.size() <= 256 && !token.contains(QRegularExpression(QStringLiteral("[^!-~]")));
+        !NotifyCredential::authorization(token).isEmpty();
 }
 
 bool NotifyClient::ready() {
     if (!validConnection(m_serverUrl, m_apiToken, m_topic)) {
-        setStatus(QStringLiteral("Use an HTTPS origin, valid topics and a valid access token"));
+        setStatus(QStringLiteral("Use an HTTPS origin, valid topics and a valid credentials"));
         return false;
     }
     return true;
@@ -151,29 +173,42 @@ QNetworkRequest NotifyClient::makeRequest(const QString &suffix) const {
     QUrl url(m_serverUrl);
     url.setPath(suffix);
     QNetworkRequest request(url);
-    request.setRawHeader("Authorization", QByteArray("Bearer ") + m_apiToken.toUtf8());
+    request.setRawHeader("Authorization", NotifyCredential::authorization(m_apiToken));
+    request.setAttribute(QNetworkRequest::AuthenticationReuseAttribute, QNetworkRequest::Manual);
     request.setRawHeader("Accept", "application/json");
     request.setTransferTimeout(12000);
-    // Do not forward a bearer token to any redirect target, even with a
+    // Do not forward credentials to any redirect target, even with a
     // same-origin redirect that could be misconfigured upstream.
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
                          QNetworkRequest::ManualRedirectPolicy);
     return request;
 }
 
+QStringList NotifyClient::liveTopics() const {
+    QStringList result;
+    for (const auto &name : topics(m_topic)) if (m_streams.contains(name) && m_streams.value(name)->online) result.append(name);
+    return result;
+}
+
 void NotifyClient::updateStreamStatus() {
     int online = 0;
     int blocked = 0;
     bool truncated = false;
+    QSet<int> codes;
     for (const auto &state : m_streams) {
         if (state->online) ++online;
-        if (state->blocked) ++blocked;
+        if (state->blocked) { ++blocked; codes.insert(state->rejectionCode); }
         truncated = truncated || state->truncated;
     }
-    setStatus(QStringLiteral("%1/%2 topics live").arg(online).arg(m_streams.size()) +
-        (blocked ? QStringLiteral(" · %1 rejected; disconnect to change settings").arg(blocked) : QString()) +
+    QString detail;
+    if (codes.contains(401)) detail += QStringLiteral(" · Authentication rejected (401)");
+    if (codes.contains(403)) detail += QStringLiteral(" · Access denied (403): credentials or topic permission");
+    if (codes.size() > (codes.contains(401) ? 1 : 0) + (codes.contains(403) ? 1 : 0)) detail += QStringLiteral(" · Subscription rejected");
+    setStatus((!online && blocked && blocked == m_streams.size() ? QStringLiteral("Sign-in failed") :
+        QStringLiteral("%1/%2 topics live").arg(online).arg(m_streams.size())) + detail +
         (online + blocked < m_streams.size() ? QStringLiteral(" · connecting/retrying") : QString()) +
         (truncated ? QStringLiteral(" · older history truncated") : QString()));
+    emit liveTopicsChanged();
 }
 
 void NotifyClient::refresh() {
@@ -253,7 +288,9 @@ void NotifyClient::startTopic(const QString &name, const QSharedPointer<StreamSt
                     {QStringLiteral("time"), time},
                     {QStringLiteral("title"), item.value(QStringLiteral("title")).toString()},
                     {QStringLiteral("body"), item.value(QStringLiteral("message")).toString()},
-                    {QStringLiteral("priority"), qBound(1, item.value(QStringLiteral("priority")).toInt(3), 5)}});
+                    {QStringLiteral("priority"), qBound(1, item.value(QStringLiteral("priority")).toInt(3), 5)},
+                    {QStringLiteral("tags"), receiveTags(item.value("tags").toArray())},
+                    {QStringLiteral("read"), false}, {QStringLiteral("starred"), false}});
                 std::stable_sort(m_messages.begin(), m_messages.end(), [](const QVariant &a, const QVariant &b) {
                     return a.toMap().value(QStringLiteral("time")).toLongLong() >
                         b.toMap().value(QStringLiteral("time")).toLongLong();
@@ -274,6 +311,7 @@ void NotifyClient::startTopic(const QString &name, const QSharedPointer<StreamSt
             state->frame.clear();
             state->online = false;
             const auto code = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+            state->rejectionCode = code;
             state->blocked = (code >= 300 && code <= 399) || code == 400 || code == 401 || code == 403 || code == 404;
             if (m_active) {
                 updateStreamStatus();
@@ -290,22 +328,35 @@ void NotifyClient::startTopic(const QString &name, const QSharedPointer<StreamSt
         reply->deleteLater();
     });
 }
-void NotifyClient::publish(const QString &target, const QString &title, const QString &body, int priority) {
+bool NotifyClient::validTags(const QString &value) const {
+    if (value.size() > 263) return false;
+    const auto tags = parseTags(value);
+    QSet<QString> unique;
+    if (tags.size() > 8) return false;
+    for (const auto &tag : tags) {
+        if (!tagValid(tag) || unique.contains(tag)) return false;
+        unique.insert(tag);
+    }
+    return true;
+}
+void NotifyClient::publish(const QString &target, const QString &title, const QString &body, int priority, const QString &tags) {
     if (!m_active || publishing() || !ready()) return;
-    if (!topics(m_topic).contains(target)) { setStatus(QStringLiteral("Choose a subscribed publish topic")); return; }
+    if (!liveTopics().contains(target)) { setStatus(QStringLiteral("Choose a live publish topic")); return; }
     if (body.trimmed().isEmpty() || body.size() > 4096 || title.size() > 160 ||
-        priority < 1 || priority > 5) {
+        priority < 1 || priority > 5 || !validTags(tags)) {
         setStatus(QStringLiteral("Message fields are outside allowed limits"));
         return;
     }
     QNetworkRequest request = makeRequest(QStringLiteral("/"));
     request.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
-    const auto payload = QJsonDocument(QJsonObject{
+    QJsonObject fields{
         {QStringLiteral("title"), title},
         {QStringLiteral("message"), body},
         {QStringLiteral("topic"), target},
         {QStringLiteral("priority"), priority}
-    }).toJson(QJsonDocument::Compact);
+    };
+    if (!tags.trimmed().isEmpty()) fields.insert("tags", QJsonArray::fromStringList(parseTags(tags)));
+    const auto payload = QJsonDocument(fields).toJson(QJsonDocument::Compact);
     const quint64 epoch = m_configurationEpoch;
     auto *reply = m_network.post(request, payload);
     m_publish = reply;
@@ -337,16 +388,44 @@ void NotifyClient::publish(const QString &target, const QString &title, const QS
 }
 
 
-QVariantList NotifyClient::filterMessages(const QString &query, int minimumPriority, const QVariantList &source, const QString &topicFilter) const {
+QVariantList NotifyClient::filterMessages(const QString &query, int minimumPriority, const QVariantList &source, const QString &topicFilter, const QString &mode) const {
     QVariantList result;
     const auto term = query.trimmed();
     if (minimumPriority < 1 || minimumPriority > 5) return result;
     for (const auto &entry : source) {
         const auto message = entry.toMap();
+        if (mode == "Unread" && message.value("read").toBool()) continue;
+        if (mode == "Starred" && !message.value("starred").toBool()) continue;
         if ((topicFilter.isEmpty() || message.value(QStringLiteral("topic")).toString() == topicFilter) &&
             message.value(QStringLiteral("priority")).toInt() >= minimumPriority &&
             (term.isEmpty() || message.value(QStringLiteral("title")).toString().contains(term, Qt::CaseInsensitive) ||
-             message.value(QStringLiteral("body")).toString().contains(term, Qt::CaseInsensitive))) result.append(entry);
+             message.value(QStringLiteral("body")).toString().contains(term, Qt::CaseInsensitive) ||
+             message.value("tags").toStringList().join(",").contains(term, Qt::CaseInsensitive))) result.append(entry);
     }
     return result;
+}
+
+int NotifyClient::unreadCount() const {
+    return std::count_if(m_messages.cbegin(), m_messages.cend(), [](const QVariant &entry) {
+        return !entry.toMap().value("read").toBool();
+    });
+}
+void NotifyClient::toggleMark(const QString &topic, const QString &id, bool star) {
+    for (auto &entry : m_messages) {
+        auto record = entry.toMap();
+        if (record.value("topic").toString() != topic || record.value("id").toString() != id) continue;
+        const QString field = star ? "starred" : "read";
+        record[field] = !record.value(field).toBool();
+        entry = record;
+        emit messagesChanged();
+        return;
+    }
+}
+void NotifyClient::markAllRead() {
+    for (auto &entry : m_messages) {
+        auto record = entry.toMap();
+        record["read"] = true;
+        entry = record;
+    }
+    emit messagesChanged();
 }

@@ -15,7 +15,9 @@ import kotlinx.coroutines.withTimeout
 // Test APK only. Public ephemeral certificate, never an OS trust-store change.
 // The production application contains no test trust override.
 internal object TlsQualification {
-    fun verify(mode: String, port: Int, certificate: String) {
+    fun verify(requestedMode: String, port: Int, certificate: String) {
+        val basic = requestedMode == "trusted-basic"
+        val mode = if (basic) "trusted" else requestedMode
         require(mode in listOf("untrusted", "wrong-host", "trusted") && port in 1..65535)
         val previous = HttpsURLConnection.getDefaultSSLSocketFactory()
         try {
@@ -34,7 +36,7 @@ internal object TlsQualification {
             }
             val host = if (mode == "wrong-host") "localhost" else "127.0.0.1"
             val server = "https://$host:$port"
-            val token = "synthetic-fixture-token"
+            val token = if (basic) NotifyApi.basicCredential("fixture", "synthetic password") else "synthetic-fixture-token"
             runBlocking {
                 if (mode != "trusted") {
                     val failure = runCatching {
@@ -51,15 +53,19 @@ internal object TlsQualification {
                         NotifyApi.subscriptions(server, token, "alpha,beta,gamma,delta,epsilon,zeta,redirect,denied", cursors)
                             .first { event ->
                                 if (event.open) online.add(event.topic)
-                                if (event.blocked) blocked.add(event.topic)
+                                if (event.blocked) {
+                                    check(event.rejectionCode == (if (event.topic == "redirect") 302 else 403))
+                                    blocked.add(event.topic)
+                                }
                                 event.notice?.let { notice ->
+                                    check(notice.tags == listOf("fixture", "backup"))
                                     check(notice.topic == "alpha" || notice.topic == "beta")
                                     check(notice.id in expected)
                                     if (seen.add(notice.id)) cursors[notice.topic] = notice.id
                                 }
                                 if (seen == expected && online.containsAll(listOf("alpha","beta","gamma","delta","epsilon","zeta")) &&
                                     blocked == setOf("redirect","denied")) {
-                                    NotifyApi.publish(server, token, "beta", "Synthetic", "Native TLS publish", 4)
+                                    NotifyApi.publish(server, token, "beta", "Synthetic", "Native TLS publish", 4, "fixture,backup")
                                     true
                                 } else false
                             }
