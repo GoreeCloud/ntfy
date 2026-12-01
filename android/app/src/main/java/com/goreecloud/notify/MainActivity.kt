@@ -148,6 +148,12 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
     // Live subscription while STARTED. Keep only bounded session memory.
     var mutedTopics by remember(topic) { mutableStateOf(BackgroundSession.config?.mutedTopics ?: emptySet<String>()) }
     var alertMinimum by remember { mutableIntStateOf(BackgroundSession.config?.alertMinimum ?: 1) }
+    val foregroundManager = context.getSystemService(NotificationManager::class.java)
+    LaunchedEffect(connected, alertsEnabled, backgroundEnabled) {
+        if (BackgroundSession.config == null && (!connected || !alertsEnabled || backgroundEnabled)) {
+            foregroundManager.cancel(1702)
+        }
+    }
     val foregroundAlerts by rememberUpdatedState(alertsEnabled)
     val foregroundMuted by rememberUpdatedState(mutedTopics)
     val foregroundMinimum by rememberUpdatedState(alertMinimum)
@@ -181,6 +187,7 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
             val truncated = mutableSetOf<String>()
             val blocked = mutableMapOf<String, Int>()
             foregroundLive = emptySet(); foregroundRejected = emptyMap()
+            val foregroundEpoch = sessionEpoch
             try {
             NotifyApi.subscriptions(server, token, topic, cursors).collect { event ->
                 if (event.open) {
@@ -204,7 +211,13 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
                     }
                 }
             }
-            } finally { foregroundLive = emptySet() }
+            } finally {
+                foregroundLive = emptySet()
+                if (BackgroundSession.config == null) {
+                    foregroundManager.cancel(1702)
+                    if (sessionEpoch == foregroundEpoch) status = SubscriptionState.status(subscribed.size, emptySet(), blocked, truncated.isNotEmpty())
+                }
+            }
         }
     }
 
@@ -359,12 +372,12 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
                                 NotifyPanel {
             TopicSelector("Publish to", subscribed.filter { it in liveTopics }, publishTopic, !sending && ready, false) { publishTopic = it }
             OutlinedTextField(
-                value = title, onValueChange = { title = it.take(160) }, enabled = ready && !sending,
-                label = { Text("Title (optional)") }, modifier = Modifier.fillMaxWidth()
+                value = title, onValueChange = { title = it.take(161) }, enabled = ready && !sending,
+                label = { Text("Title (optional)") }, isError = title.length > 160, modifier = Modifier.fillMaxWidth()
             )
             OutlinedTextField(
-                value = body, onValueChange = { body = it.take(4096) }, enabled = ready && !sending,
-                label = { Text("Message") }, minLines = 3, modifier = Modifier.fillMaxWidth()
+                value = body, onValueChange = { body = it.take(4097) }, enabled = ready && !sending,
+                label = { Text("Message") }, isError = body.length > 4096, minLines = 3, modifier = Modifier.fillMaxWidth()
             )
             OutlinedTextField(value = draftTags, onValueChange = { draftTags = it.take(264) }, enabled = ready && !sending,
                 label = { Text("Tags (optional)") }, placeholder = { Text("backup, family") },
@@ -374,7 +387,7 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
             Slider(value = priority.toFloat(), onValueChange = { priority = it.toInt() },
                 valueRange = 1f..5f, steps = 3, enabled = ready && !sending)
             Button(
-                enabled = ready && publishTopic in liveTopics && body.isNotBlank() && validTags && !sending,
+                enabled = ready && publishTopic in liveTopics && body.isNotBlank() && body.length <= 4096 && title.length <= 160 && validTags && !sending,
                 modifier = Modifier.fillMaxWidth(),
                 onClick = {
                     sending = true
@@ -415,6 +428,7 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
             OutlinedTextField(
                 value = server, onValueChange = { server = it.take(2049) }, enabled = !connected && !profileBusy,
                 label = { Text("HTTPS server URL") },
+                isError = server.isNotEmpty() && runCatching { NotifyApi.validatedOrigin(server, "validation-only", "general") }.isFailure,
                 placeholder = { Text("https://ntfy.goreecloud.com") },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                 modifier = Modifier.fillMaxWidth(), singleLine = true
@@ -429,15 +443,18 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
             if (passwordMode) {
                 OutlinedTextField(value = username, onValueChange = { username = it.take(129) },
                     enabled = !connected && !profileBusy, label = { Text("Username") },
+                    isError = username.isNotEmpty() && (username.length > 128 || username.any { it.code !in 33..126 || it == ':' }),
                     modifier = Modifier.fillMaxWidth(), singleLine = true)
                 OutlinedTextField(value = password, onValueChange = { password = it.take(257) },
                     enabled = !connected && !profileBusy, label = { Text("Password") },
+                    isError = password.isNotEmpty() && (password.toByteArray(Charsets.UTF_8).size > 256 || password.any { it.isISOControl() }),
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                     modifier = Modifier.fillMaxWidth(), singleLine = true)
             } else {
                 OutlinedTextField(value = accessToken, onValueChange = { accessToken = it.take(257) },
                     enabled = !connected && !profileBusy, label = { Text("Access token") },
+                    isError = accessToken.isNotEmpty() && (accessToken.length > 256 || accessToken.any { it.code !in 33..126 }),
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                     modifier = Modifier.fillMaxWidth(), singleLine = true)
@@ -445,6 +462,7 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
             OutlinedTextField(
                 value = topic, onValueChange = { topic = it.take(601) }, enabled = !connected && !profileBusy,
                 label = { Text("Topics (comma-separated, up to 8)") },
+                isError = topic.isNotEmpty() && subscribed.isEmpty(),
                 modifier = Modifier.fillMaxWidth(), singleLine = true
             )
             Button(modifier = Modifier.fillMaxWidth(), enabled = !profileBusy && (connected || valid), onClick = {
@@ -453,6 +471,7 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
                     foregroundLive = emptySet(); foregroundRejected = emptyMap()
                     clearSessionDraft()
                     if (backgroundEnabled) BackgroundSession.stop(context)
+                    foregroundManager.cancel(1702)
                     clearCredentials(); messages = emptyList(); search = ""; mutedTopics = emptySet(); alertMinimum = 1; alertsEnabled = false; minimumPriority = 1; filterTopic = ""; publishTopic = ""; status = if (failed) "Check credentials and topic access, then sign in again" else "Disconnected"
                 } else if (backgroundEnabled) {
                     connected = BackgroundSession.start(context, BackgroundSession.Config(server, token, topic, alertsEnabled, mutedTopics.toSet(), alertMinimum))
@@ -512,7 +531,10 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
                 Text("Private OS alerts", Modifier.weight(1f))
                 Switch(
                     checked = alertsEnabled,
-                    onCheckedChange = { alertsEnabled = it }, enabled = !connected || !backgroundEnabled
+                    onCheckedChange = {
+                        alertsEnabled = it
+                        if (!it && BackgroundSession.config == null) foregroundManager.cancel(1702)
+                    }, enabled = !connected || !backgroundEnabled
                 )
             }
             Text(

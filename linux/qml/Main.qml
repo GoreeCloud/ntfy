@@ -183,6 +183,7 @@ ApplicationWindow {
                             text: "https://ntfy.goreecloud.com"
                             enabled: !root.connected && !profiles.busy
                             Accessible.name: "Server URL"
+                            maximumLength: 2049
 
                             placeholderText: "https://notify.example.com"
                         }
@@ -357,7 +358,7 @@ ApplicationWindow {
                         Accessible.name: "Publish topic"
                     }
                     Label { text: "Title (optional)"; color: GoreeTokens.softText }
-                    TextField { id: noticeTitle; enabled: root.connected && notify.liveTopics.length > 0 && !notify.publishing; Layout.fillWidth: true; maximumLength: 160; placeholderText: "Service update"; Accessible.name: "Notification title" }
+                    TextField { id: noticeTitle; enabled: root.connected && notify.liveTopics.length > 0 && !notify.publishing; Layout.fillWidth: true; maximumLength: 161; placeholderText: "Service update"; Accessible.name: "Notification title" }
                     Label { text: "Message"; color: GoreeTokens.softText }
                     TextArea {
                         id: noticeBody
@@ -365,7 +366,7 @@ ApplicationWindow {
                         Layout.fillWidth: true
                         Layout.fillHeight: true
                         wrapMode: TextArea.Wrap
-                        onTextChanged: if (text.length > 4096) text = text.substring(0, 4096)
+                        onTextChanged: if (text.length > 4097) text = text.substring(0, 4097)
                         placeholderText: "What should your devices know?"
                         Accessible.name: "Notification message"
                     }
@@ -387,10 +388,11 @@ ApplicationWindow {
                         currentIndex: 2
                         Accessible.name: "Notification priority"
                     }
+                    Label { visible: noticeTitle.text.length > 160 || noticeBody.text.length > 4096; text: "Shorten title or message before sending"; color: GoreeTokens.text; wrapMode: Text.Wrap; Layout.fillWidth: true }
                     Button {
                         Layout.fillWidth: true
                         text: notify.publishing ? "Publishing…" : "Publish notification"
-                        enabled: notify.validTags(noticeTags.text) && noticeBody.text.trim().length > 0 && root.connected && notify.liveTopics.length > 0 && !notify.publishing && notify.liveTopics.indexOf(root.selectedPublishTopic) >= 0
+                        enabled: notify.validTags(noticeTags.text) && noticeTitle.text.length <= 160 && noticeBody.text.length <= 4096 && noticeBody.text.trim().length > 0 && root.connected && notify.liveTopics.length > 0 && !notify.publishing && notify.liveTopics.indexOf(root.selectedPublishTopic) >= 0
                         onClicked: {
                             notify.publish(root.selectedPublishTopic, noticeTitle.text, noticeBody.text, noticePriority.currentIndex + 1, noticeTags.text)
 
