@@ -65,11 +65,11 @@ internal fun MessageInboxRow(notice: Notice, unread: Boolean, starred: Boolean, 
                         color = colors.onSurfaceVariant, maxLines = 1)
                 }
                 Text(notice.title.ifBlank { notice.body.ifBlank { "Notification" } }, style = MaterialTheme.typography.titleSmall,
-                    fontWeight = if (unread) FontWeight.Bold else FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    fontWeight = if (unread) FontWeight.Bold else FontWeight.Medium, maxLines = if (notice.title.isBlank()) 2 else 1, overflow = TextOverflow.Ellipsis)
                 if (notice.title.isNotBlank() && notice.body.isNotBlank())
                     Text(notice.body, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant,
                         maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (unread) {
                         Box(Modifier.size(8.dp).background(colors.primary, CircleShape))
                         Text("New", style = MaterialTheme.typography.labelSmall, color = colors.primary)

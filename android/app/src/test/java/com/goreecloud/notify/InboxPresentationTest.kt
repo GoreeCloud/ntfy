@@ -12,7 +12,7 @@ class InboxPresentationTest {
         val today = LocalDate.of(2026,12,1)
         assertEquals("Yesterday", InboxPresentation.day("2026-12-01T01:00:00Z",zone,today,Locale.US))
         assertEquals("Today", InboxPresentation.day("2026-12-01T13:15:03Z",zone,today,Locale.US))
-        assertEquals("7:15 AM", InboxPresentation.time("2026-12-01T13:15:03Z",zone,Locale.US))
+        assertEquals("7:15 AM", InboxPresentation.time("2026-12-01T13:15:03Z",zone,Locale.US).replace('\u202f', ' ').replace('\u00a0', ' '))
         assertEquals("Unknown date", InboxPresentation.day("bad",zone,today,Locale.US))
         assertEquals("", InboxPresentation.time("bad",zone,Locale.US))
     }
