@@ -1,0 +1,7 @@
+# Messages-style Android inbox
+
+The owner screenshot showed successful native sign-in, live subscription and receipt, but too much vertical space dedicated to filters and a full-width compose button. The inbox now uses compact, clickable notification rows with topic initials, local-time timestamps, date grouping, unread/starred/muted/priority states, a horizontally scrollable filter strip and floating compose action. Rows are per notification, not server-side chat conversations; no changes to protocol or server state.
+
+Opening an item marks it read in the current in-memory session. Detail shows the complete title/body, tags, local date/time and priority; explicit actions mark unread/read, star, filter by topic, copy with sensitive clipboard metadata, share after confirmation, and mute/unmute when background policy is editable. Back returns to Inbox; sign-out or eviction clears the selected item. Filtering supports topic text in addition to existing title/body/tags. All existing bounded storage and no-automatic-URL policy remain. No new permissions, remote storage, telemetry or image assets.
+
+The existing canonical navigation and theme stay unchanged; settings and compose are outside this change. Read/star state remains session-only; native gesture actions and persistent history are not implemented. Verify on-device visual layout and accessibility at multiple font sizes before declaring full UI acceptance.
