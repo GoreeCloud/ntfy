@@ -45,12 +45,12 @@ internal object TlsQualification {
                     check(failure is SSLException) { "TLS did not fail with a certificate/hostname error" }
                 } else {
                     val snapshot = AccountTopics.fetch(server, token)
-                    check(snapshot.names.toSet() == setOf("alpha","beta","gamma","delta","epsilon","zeta","redirect","denied"))
+                    check(snapshot.names.toSet() == setOf("alpha","beta","gamma","delta","epsilon","zeta","redirect","denied","extra1","extra2","extra3","extra4","extra5","extra6","extra7"))
                     check(snapshot.otherCount == 1)
                     check(runCatching { AccountTopics.parse(server, """{"username":"*"}""") }.isFailure)
                     AccountTopics.add(server, token, "zz-added")
                     val added = AccountTopics.fetch(server, token)
-                    check(added.names.size == 9 && "zz-added" in added.names)
+                    check(added.names.size == 16 && "zz-added" in added.names)
                     AccountTopics.remove(server, token, added.subscriptions.single { it.topic == "zz-added" })
                     check(AccountTopics.fetch(server, token).names == snapshot.names)
                     val cursors = mutableMapOf<String, String>()
@@ -59,7 +59,7 @@ internal object TlsQualification {
                     val blocked = mutableSetOf<String>()
                     val expected = setOf("a1", "a2", "b1", "b2")
                     withTimeout(18000) {
-                        NotifyApi.subscriptions(server, token, "alpha,beta,gamma,delta,epsilon,zeta,redirect,denied", cursors)
+                        NotifyApi.subscriptions(server, token, snapshot.names.joinToString(","), cursors)
                             .first { event ->
                                 if (event.open) online.add(event.topic)
                                 if (event.blocked) {
@@ -72,7 +72,7 @@ internal object TlsQualification {
                                     check(notice.id in expected)
                                     if (seen.add(notice.id)) cursors[notice.topic] = notice.id
                                 }
-                                if (seen == expected && online.containsAll(listOf("alpha","beta","gamma","delta","epsilon","zeta")) &&
+                                if (seen == expected && online.containsAll(snapshot.names.filter { it !in setOf("redirect","denied") }) &&
                                     blocked == setOf("redirect","denied")) {
                                     NotifyApi.publish(server, token, "beta", "Synthetic", "Native TLS publish", 4, "fixture,backup")
                                     true

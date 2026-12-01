@@ -1,4 +1,5 @@
 #pragma once
+#include "TopicLimits.h"
 
 #include <QNetworkAccessManager>
 #include "NotifyCredential.h"
@@ -23,6 +24,7 @@ class NotifyClient final : public QObject {
     Q_PROPERTY(QString topic READ topic WRITE setTopic NOTIFY settingsChanged)
     Q_PROPERTY(QVariantList messages READ messages NOTIFY messagesChanged)
     Q_PROPERTY(int unreadCount READ unreadCount NOTIFY messagesChanged)
+    Q_PROPERTY(int topicLimit READ topicLimit CONSTANT)
     Q_PROPERTY(QStringList accountTopics READ accountTopics NOTIFY accountTopicsChanged)
     Q_PROPERTY(bool accountSynced READ accountSynced NOTIFY accountTopicsChanged)
     Q_PROPERTY(QString accountStatus READ accountStatus NOTIFY accountTopicsChanged)
@@ -41,6 +43,7 @@ public:
     QString topic() const { return m_topic; }
     QVariantList messages() const { return m_messages; }
     QStringList liveTopics() const;
+    int topicLimit() const { return TopicLimits::maxTopics; }
     QStringList accountTopics() const { return m_accountNames; }
     bool accountSynced() const { return m_accountKnown; }
     QString accountStatus() const { return m_accountStatus; }

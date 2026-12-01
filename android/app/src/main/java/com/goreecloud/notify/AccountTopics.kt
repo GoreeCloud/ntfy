@@ -15,7 +15,7 @@ internal class AccountTopicFailure(val code: Int) : Exception("Account request f
 // Account preferences are the shared source of truth, not the server's ACL or
 // the local subscription list. Never forward credentials to a returned URL.
 internal object AccountTopics {
-    const val LIVE_LIMIT = 8
+    const val LIVE_LIMIT = NotifyApi.MAX_TOPICS
     private const val PATH = "/v1/account"
     private const val SUBSCRIPTION = "/v1/account/subscription"
     private fun origin(value: String): Triple<String, String, Int>? = runCatching {

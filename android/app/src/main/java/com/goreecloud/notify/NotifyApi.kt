@@ -32,12 +32,14 @@ data class Notice(
 )
 
 object NotifyApi {
+    const val MAX_TOPICS = 16
+    const val MAX_TOPIC_LIST_CHARS = 1100
     private val topicPattern = Regex("^[a-zA-Z0-9_-]{1,64}$")
     internal fun topics(value: String): List<String> {
-        require(value.length <= 600) { "Too many topic characters" }
+        require(value.length <= MAX_TOPIC_LIST_CHARS) { "Too many topic characters" }
         val names = value.split(',').map { it.trim() }
-        require(names.size in 1..8 && names.all { topicPattern.matches(it) } &&
-            names.distinct().size == names.size) { "Enter 1–8 unique valid topics" }
+        require(names.size in 1..MAX_TOPICS && names.all { topicPattern.matches(it) } &&
+            names.distinct().size == names.size) { "Enter 1–$MAX_TOPICS unique valid topics" }
         return names
     }
     private const val MAX_HISTORY_BYTES = 2 * 1024 * 1024

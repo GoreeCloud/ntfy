@@ -523,7 +523,7 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
                                     val candidate = newTopic.trim()
                                     OutlinedTextField(value = newTopic, onValueChange = { newTopic = it.take(65) },
                                         modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("Add topic") })
-                                    Button(enabled = localTopics.size < 8 && candidate !in localTopics &&
+                                    Button(enabled = localTopics.size < NotifyApi.MAX_TOPICS && candidate !in localTopics &&
                                         runCatching { NotifyApi.topics(candidate) == listOf(candidate) }.getOrDefault(false),
                                         onClick = { topic = (localTopics + candidate).joinToString(","); newTopic = "" }) { Text("Add subscription") }
                                     Text("Adding a subscription does not create server permissions.", style = MaterialTheme.typography.bodySmall)
@@ -654,8 +654,8 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
                     modifier = Modifier.fillMaxWidth(), singleLine = true)
             }
             OutlinedTextField(
-                value = topic, onValueChange = { topic = it.take(601) }, enabled = !connected && !loginBusy,
-                label = { Text("Local topics (manual fallback, up to 8)") },
+                value = topic, onValueChange = { topic = it.take(NotifyApi.MAX_TOPIC_LIST_CHARS + 1) }, enabled = !connected && !loginBusy,
+                label = { Text("Local topics (manual fallback, up to ${NotifyApi.MAX_TOPICS})") },
                 isError = topic.isNotEmpty() && localTopics.isEmpty(),
                 modifier = Modifier.fillMaxWidth(), singleLine = true
             )
