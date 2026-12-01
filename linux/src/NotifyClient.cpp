@@ -267,7 +267,8 @@ void NotifyClient::startTopic(const QString &name, const QSharedPointer<StreamSt
                     {QStringLiteral("time"), time},
                     {QStringLiteral("title"), item.value(QStringLiteral("title")).toString()},
                     {QStringLiteral("body"), item.value(QStringLiteral("message")).toString()},
-                    {QStringLiteral("priority"), qBound(1, item.value(QStringLiteral("priority")).toInt(3), 5)}});
+                    {QStringLiteral("priority"), qBound(1, item.value(QStringLiteral("priority")).toInt(3), 5)},
+                    {QStringLiteral("read"), false}, {QStringLiteral("starred"), false}});
                 std::stable_sort(m_messages.begin(), m_messages.end(), [](const QVariant &a, const QVariant &b) {
                     return a.toMap().value(QStringLiteral("time")).toLongLong() >
                         b.toMap().value(QStringLiteral("time")).toLongLong();
@@ -352,16 +353,43 @@ void NotifyClient::publish(const QString &target, const QString &title, const QS
 }
 
 
-QVariantList NotifyClient::filterMessages(const QString &query, int minimumPriority, const QVariantList &source, const QString &topicFilter) const {
+QVariantList NotifyClient::filterMessages(const QString &query, int minimumPriority, const QVariantList &source, const QString &topicFilter, const QString &mode) const {
     QVariantList result;
     const auto term = query.trimmed();
     if (minimumPriority < 1 || minimumPriority > 5) return result;
     for (const auto &entry : source) {
         const auto message = entry.toMap();
+        if (mode == "Unread" && message.value("read").toBool()) continue;
+        if (mode == "Starred" && !message.value("starred").toBool()) continue;
         if ((topicFilter.isEmpty() || message.value(QStringLiteral("topic")).toString() == topicFilter) &&
             message.value(QStringLiteral("priority")).toInt() >= minimumPriority &&
             (term.isEmpty() || message.value(QStringLiteral("title")).toString().contains(term, Qt::CaseInsensitive) ||
              message.value(QStringLiteral("body")).toString().contains(term, Qt::CaseInsensitive))) result.append(entry);
     }
     return result;
+}
+
+int NotifyClient::unreadCount() const {
+    return std::count_if(m_messages.cbegin(), m_messages.cend(), [](const QVariant &entry) {
+        return !entry.toMap().value("read").toBool();
+    });
+}
+void NotifyClient::toggleMark(const QString &topic, const QString &id, bool star) {
+    for (auto &entry : m_messages) {
+        auto record = entry.toMap();
+        if (record.value("topic").toString() != topic || record.value("id").toString() != id) continue;
+        const QString field = star ? "starred" : "read";
+        record[field] = !record.value(field).toBool();
+        entry = record;
+        emit messagesChanged();
+        return;
+    }
+}
+void NotifyClient::markAllRead() {
+    for (auto &entry : m_messages) {
+        auto record = entry.toMap();
+        record["read"] = true;
+        entry = record;
+    }
+    emit messagesChanged();
 }

@@ -62,6 +62,15 @@ int main(int argc, char **argv) {
         if (!submitted && ids == QSet<QString>{"a1", "a2", "b1", "b2"}) {
             if (!client.liveTopics().contains("beta") || client.liveTopics().contains("denied") || client.liveTopics().contains("redirect")) { app.exit(8); return; }
             submitted = true;
+            if (client.unreadCount() != 4) { app.exit(9); return; }
+            client.toggleMark("alpha", "a1", false);
+            client.toggleMark("beta", "b1", true);
+            if (client.unreadCount() != 3 ||
+                client.filterMessages("", 1, client.messages(), "", "Starred").size() != 1 ||
+                client.filterMessages("", 1, client.messages(), "", "Unread").size() != 3) { app.exit(9); return; }
+            client.markAllRead();
+            if (client.unreadCount() != 0) { app.exit(9); return; }
+            qInfo("PASS session unread and starred inbox management");
             client.publish("beta", "Synthetic", "Native TLS publish", 4);
         }
     });
