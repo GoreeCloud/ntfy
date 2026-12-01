@@ -43,6 +43,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.first
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -78,7 +79,12 @@ class MainActivity : ComponentActivity() {
 private fun NotifyScreen(onNewMessage: () -> Unit) {
     val context = LocalContext.current
     val profileStore = remember(context.applicationContext) { ProfileStore(context.applicationContext) }
+    val loginStore = remember(context.applicationContext) { ProfileStore(context.applicationContext, "active-login") }
+    var restoringLogin by remember { mutableStateOf(true) }
+    var savedLogin by remember { mutableStateOf(false) }
+    var loginStoreError by remember { mutableStateOf("") }
     var profileBusy by remember { mutableStateOf(false) }
+    val loginBusy = restoringLogin || profileBusy
     var profileAction by remember { mutableStateOf("") }
     val background by BackgroundSession.state.collectAsState()
     var server by remember { mutableStateOf(BackgroundSession.config?.server ?: "https://ntfy.goreecloud.com") }
@@ -141,7 +147,7 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
     val scope = rememberCoroutineScope()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val valid = remember(server, token, topic) { NotifyApi.validConnection(server, token, topic) }
-    val requested = connected && valid
+    val requested = !restoringLogin && connected && valid
     var foregroundLive by remember { mutableStateOf(emptySet<String>()) }
     var foregroundRejected by remember { mutableStateOf(emptyMap<String, Int>()) }
     val liveTopics = if (!requested) emptySet() else if (backgroundEnabled) background.liveTopics else foregroundLive
@@ -154,6 +160,48 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
     var mutedTopics by remember(topic) { mutableStateOf(BackgroundSession.config?.mutedTopics ?: emptySet<String>()) }
     var alertMinimum by remember { mutableIntStateOf(BackgroundSession.config?.alertMinimum ?: 1) }
     val foregroundManager = context.getSystemService(NotificationManager::class.java)
+    // Only an explicitly initiated, server-accepted login is remembered.
+    // Reopening the app restores that login, not the optional manual profile.
+    // Background reception and alert consent are never restored automatically.
+    LaunchedEffect(Unit) {
+        try {
+            val saved = withContext(Dispatchers.IO) { loginStore.loadOrNull() }
+            if (saved != null && BackgroundSession.config == null) {
+                server = saved.server
+                loadCredential(saved.token)
+                topic = saved.topics
+                savedLogin = true
+                connected = true
+                status = "Restoring saved login…"
+            } else if (saved != null) {
+                val current = BackgroundSession.config
+                savedLogin = current != null && current.server == saved.server && current.token == saved.token && current.topic == saved.topics
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        catch (_: Exception) {
+            loginStoreError = "Saved login unavailable. Clear it in Settings and sign in again."
+        } finally {
+            restoringLogin = false
+        }
+    }
+    // Complete the bounded atomic write once started, even if the activity
+    // is recreated; do not permit another connection operation during it.
+    val liveForRemembering by rememberUpdatedState(ready)
+    LaunchedEffect(connected, server, token, topic, restoringLogin) {
+        if (!restoringLogin && connected && !savedLogin && loginStoreError.isEmpty()) {
+            snapshotFlow { liveForRemembering }.first { it }
+            val candidate = ConnectionProfile(server, token, topic)
+            profileBusy = true
+            try {
+                withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { loginStore.save(candidate) }
+                savedLogin = true
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (_: Exception) {
+                loginStoreError = "Could not securely remember login. You are connected for this session only."
+            } finally { profileBusy = false }
+        }
+    }
+
     LaunchedEffect(connected, alertsEnabled, backgroundEnabled) {
         if (BackgroundSession.config == null && (!connected || !alertsEnabled || backgroundEnabled)) {
             foregroundManager.cancel(1702)
@@ -162,16 +210,13 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
     val foregroundAlerts by rememberUpdatedState(alertsEnabled)
     val foregroundMuted by rememberUpdatedState(mutedTopics)
     val foregroundMinimum by rememberUpdatedState(alertMinimum)
-    LaunchedEffect(background, backgroundEnabled) {
-        if (backgroundEnabled && connected) {
+    LaunchedEffect(background, backgroundEnabled, restoringLogin) {
+        if (!restoringLogin && backgroundEnabled && connected) {
             if (!background.active) {
-                connected = false
-                clearSessionDraft()
-                clearCredentials()
-                mutedTopics = emptySet(); alertMinimum = 1; alertsEnabled = false
-                search = ""; minimumPriority = 1; filterTopic = ""; publishTopic = ""
-                messages = emptyList()
-                status = "Background subscription stopped"
+                // Stopping delivery or revoking notification permission is not sign-out.
+                backgroundEnabled = false
+                alertsEnabled = false
+                status = "Background stopped · reconnecting in app"
             } else {
                 messages = background.messages
                 status = background.status
@@ -217,8 +262,8 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
                 }
             }
             } finally {
-                foregroundLive = emptySet()
-                if (BackgroundSession.config == null) {
+                if (sessionEpoch == foregroundEpoch) foregroundLive = emptySet()
+                if (BackgroundSession.config == null && sessionEpoch == foregroundEpoch) {
                     foregroundManager.cancel(1702)
                     if (sessionEpoch == foregroundEpoch) status = SubscriptionState.status(subscribed.size, emptySet(), blocked, truncated.isNotEmpty())
                 }
@@ -323,6 +368,7 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
                                     }
                                 }
                                 when {
+                                    restoringLogin -> MessageInboxEmpty("Restoring login", "Checking your secure local login.")
                                     failed -> NotifyEmptyState("Sign-in failed", "No topic was accepted. Check account and topic permissions.", R.drawable.gc_bell) {
                                         Button(onClick = { page = "settings" }) { Text("Review connection") }
                                     }
@@ -381,11 +427,11 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
                                                 else -> "Not connected"
                                             }, style = MaterialTheme.typography.bodySmall)
                                         }
-                                        if (!connected && !profileBusy) TextButton(enabled = subscribed.size > 1,
+                                        if (!connected && !loginBusy) TextButton(enabled = subscribed.size > 1,
                                             onClick = { topic = subscribed.filter { it != name }.joinToString(",") }) { Text("Remove") }
                                     }
                                 }
-                                if (!connected && !profileBusy) {
+                                if (!connected && !loginBusy) {
                                     val candidate = newTopic.trim()
                                     OutlinedTextField(value = newTopic, onValueChange = { newTopic = it.take(65) },
                                         modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("Add topic") })
@@ -463,8 +509,24 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
                             Text("Connection, privacy and delivery.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                             NotifyPanel {
             Text("Connection", style = MaterialTheme.typography.titleMedium)
+            Text(if (restoringLogin) "Checking remembered login…" else if (savedLogin) "Login remembered on this device" else "Successful sign-in is remembered securely until you sign out.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (loginStoreError.isNotEmpty()) {
+                Text(loginStoreError, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                if (!connected) TextButton(enabled = !loginBusy, onClick = {
+                    profileBusy = true
+                    scope.launch {
+                        try {
+                            withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { loginStore.forget() }
+                            savedLogin = false; loginStoreError = ""; status = "Remembered login cleared"
+                        } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                        catch (_: Exception) { loginStoreError = "Could not clear remembered login. Retry." }
+                        finally { profileBusy = false }
+                    }
+                }) { Text("Clear remembered login") }
+            }
             OutlinedTextField(
-                value = server, onValueChange = { server = it.take(2049) }, enabled = !connected && !profileBusy,
+                value = server, onValueChange = { server = it.take(2049) }, enabled = !connected && !loginBusy,
                 label = { Text("HTTPS server URL") },
                 isError = server.isNotEmpty() && runCatching { NotifyApi.validatedOrigin(server, "validation-only", "general") }.isFailure,
                 placeholder = { Text("https://ntfy.goreecloud.com") },
@@ -474,58 +536,74 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
             Text("Authentication", style = MaterialTheme.typography.labelLarge)
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 FilterChip(selected = passwordMode, onClick = { if (!passwordMode) { clearCredentials(); passwordMode = true } },
-                    enabled = !connected && !profileBusy, label = { Text("Username & password") })
+                    enabled = !connected && !loginBusy, label = { Text("Username & password") })
                 FilterChip(selected = !passwordMode, onClick = { if (passwordMode) { clearCredentials(); passwordMode = false } },
-                    enabled = !connected && !profileBusy, label = { Text("Token") })
+                    enabled = !connected && !loginBusy, label = { Text("Token") })
             }
             if (passwordMode) {
                 OutlinedTextField(value = username, onValueChange = { username = it.take(129) },
-                    enabled = !connected && !profileBusy, label = { Text("Username") },
+                    enabled = !connected && !loginBusy, label = { Text("Username") },
                     isError = username.isNotEmpty() && (username.length > 128 || username.any { it.code !in 33..126 || it == ':' }),
                     modifier = Modifier.fillMaxWidth(), singleLine = true)
                 OutlinedTextField(value = password, onValueChange = { password = it.take(257) },
-                    enabled = !connected && !profileBusy, label = { Text("Password") },
+                    enabled = !connected && !loginBusy, label = { Text("Password") },
                     isError = password.isNotEmpty() && (password.toByteArray(Charsets.UTF_8).size > 256 || password.any { it.isISOControl() }),
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                     modifier = Modifier.fillMaxWidth(), singleLine = true)
             } else {
                 OutlinedTextField(value = accessToken, onValueChange = { accessToken = it.take(257) },
-                    enabled = !connected && !profileBusy, label = { Text("Access token") },
+                    enabled = !connected && !loginBusy, label = { Text("Access token") },
                     isError = accessToken.isNotEmpty() && (accessToken.length > 256 || accessToken.any { it.code !in 33..126 }),
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                     modifier = Modifier.fillMaxWidth(), singleLine = true)
             }
             OutlinedTextField(
-                value = topic, onValueChange = { topic = it.take(601) }, enabled = !connected && !profileBusy,
+                value = topic, onValueChange = { topic = it.take(601) }, enabled = !connected && !loginBusy,
                 label = { Text("Topics (comma-separated, up to 8)") },
                 isError = topic.isNotEmpty() && subscribed.isEmpty(),
                 modifier = Modifier.fillMaxWidth(), singleLine = true
             )
-            Button(modifier = Modifier.fillMaxWidth(), enabled = !profileBusy && (connected || valid), onClick = {
+            Button(modifier = Modifier.fillMaxWidth(), enabled = !loginBusy && (connected || valid && loginStoreError.isEmpty()), onClick = {
                 if (connected) {
+                    val wasFailed = failed
+                    profileBusy = true
                     connected = false
                     foregroundLive = emptySet(); foregroundRejected = emptyMap()
                     clearSessionDraft()
                     if (backgroundEnabled) BackgroundSession.stop(context)
+                    backgroundEnabled = false
                     foregroundManager.cancel(1702)
-                    clearCredentials(); messages = emptyList(); search = ""; mutedTopics = emptySet(); alertMinimum = 1; alertsEnabled = false; minimumPriority = 1; filterTopic = ""; publishTopic = ""; status = if (failed) "Check credentials and topic access, then sign in again" else "Disconnected"
+                    clearCredentials(); messages = emptyList(); search = ""; mutedTopics = emptySet(); alertMinimum = 1; alertsEnabled = false; minimumPriority = 1; filterTopic = ""; publishTopic = ""
+                    status = "Signing out…"
+                    scope.launch {
+                        try {
+                            withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { loginStore.forget() }
+                            savedLogin = false
+                            loginStoreError = ""
+                            status = if (wasFailed) "Check credentials and topic access, then sign in again" else "Signed out"
+                        } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                        catch (_: Exception) {
+                            loginStoreError = "Could not clear remembered login. Retry Clear remembered login before closing the app."
+                            status = "Sign-out storage cleanup incomplete"
+                        } finally { profileBusy = false }
+                    }
                 } else if (backgroundEnabled) {
                     connected = BackgroundSession.start(context, BackgroundSession.Config(server, token, topic, alertsEnabled, mutedTopics.toSet(), alertMinimum))
                     status = if (connected) "Starting background subscription" else "Background start blocked · check notification permission and channel"
                 } else { connected = true; status = "Connecting…" }
-            }) { Text(if (failed) "Edit sign-in details" else if (connected) "Sign out" else "Sign in") }
+            }) { Text(if (failed) "Edit sign-in details" else if (connected) "Sign out" else if (restoringLogin) "Restoring login…" else "Sign in") }
 
                             }
                             NotifyPanel {
             Text("Saved connection", style = MaterialTheme.typography.titleMedium)
-            Text("Save an encrypted local profile for next time. Loading never connects automatically. Forget removes the saved profile, not your server credentials.",
+            Text("Optional separate manual profile. Sign out clears the remembered login; this profile is never restored automatically. Forget removes this profile, not server credentials.",
                 style = MaterialTheme.typography.bodySmall)
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                OutlinedButton(modifier = Modifier.fillMaxWidth(), enabled = !connected && !profileBusy && valid, onClick = { profileAction = "save" }) { Text("Save") }
-                OutlinedButton(modifier = Modifier.fillMaxWidth(), enabled = !connected && !profileBusy, onClick = { profileAction = "load" }) { Text("Load") }
-                OutlinedButton(modifier = Modifier.fillMaxWidth(), enabled = !connected && !profileBusy, onClick = { profileAction = "forget" }) { Text("Forget") }
+                OutlinedButton(modifier = Modifier.fillMaxWidth(), enabled = !connected && !loginBusy && valid, onClick = { profileAction = "save" }) { Text("Save") }
+                OutlinedButton(modifier = Modifier.fillMaxWidth(), enabled = !connected && !loginBusy, onClick = { profileAction = "load" }) { Text("Load") }
+                OutlinedButton(modifier = Modifier.fillMaxWidth(), enabled = !connected && !loginBusy, onClick = { profileAction = "forget" }) { Text("Forget") }
             }
             if (profileAction.isNotEmpty()) {
                 val action = profileAction
@@ -596,11 +674,11 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text("Keep receiving in background", Modifier.weight(1f))
-                Switch(checked = backgroundEnabled, enabled = !connected,
+                Switch(checked = backgroundEnabled, enabled = !connected && !loginBusy,
                     onCheckedChange = { backgroundEnabled = it })
             }
             Text("Optional session-only service. Requires visible Android notification permission; " +
-                "stop via Sign out in the app or ongoing notification. No restart after reboot or process death.",
+                "stop via Sign out in the app or Stop background in the ongoing notification. Background delivery does not restart after reboot or process death; opening NTFY restores your login.",
                 style = MaterialTheme.typography.bodySmall)
             OutlinedButton(onClick = {
                 try {

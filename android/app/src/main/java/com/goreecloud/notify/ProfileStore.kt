@@ -10,12 +10,12 @@ import java.security.KeyStore
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 
-// User-invoked only. This class never connects to a server, logs values,
-// exports keys, falls back to plaintext, or automatically restores a profile.
+// Storage only. Never connects, logs values, exports keys or falls back to plaintext.
+// Separate active-login and optional manual-profile slots use distinct keys.
 internal class ConnectionProfile(val server: String, val token: String, val topics: String)
 
 internal class ProfileStore(context: Context, private val slot: String = "connection") {
-    init { require(slot == "connection" || Regex("^qualification-[a-f0-9]{32}$").matches(slot)) }
+    init { require(slot in setOf("connection", "active-login") || Regex("^qualification-[a-f0-9]{32}$").matches(slot)) }
     private val file = AtomicFile(File(context.noBackupFilesDir, "notify-$slot.v1"))
     private val alias = "goreecloud.notify.$slot.v1"
     companion object { private val lock = Any() }
@@ -58,6 +58,11 @@ internal class ProfileStore(context: Context, private val slot: String = "connec
             file.failWrite(output)
             throw e
         }
+    }
+
+    fun loadOrNull(): ConnectionProfile? = synchronized(lock) {
+        if (!file.baseFile.exists() && !File(file.baseFile.path + ".bak").exists() &&
+            !File(file.baseFile.path + ".new").exists()) null else load()
     }
 
     fun load(): ConnectionProfile = synchronized(lock) {
