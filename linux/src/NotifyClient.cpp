@@ -35,11 +35,25 @@ QStringList parseTags(const QString &value) {
 }
 }
 
-NotifyClient::NotifyClient(QObject *parent) : QObject(parent) {}
+NotifyClient::NotifyClient(QObject *parent) : QObject(parent) {
+    m_accountTimer.setInterval(30000);
+    connect(&m_accountTimer, &QTimer::timeout, this, &NotifyClient::syncTopics);
+}
 
 void NotifyClient::stop() {
     m_active = false;
     ++m_configurationEpoch;
+    m_accountTimer.stop();
+    if (m_accountReply) {
+        auto reply = m_accountReply;
+        m_accountReply.clear();
+        reply->abort();
+    }
+    m_accountKnown = false;
+    m_accountNames.clear();
+    m_accountBases.clear();
+    m_accountStatus = QStringLiteral("Account topics not synchronized");
+    emit accountTopicsChanged();
     if (m_publish) {
         auto pending = m_publish;
         m_publish.clear();
@@ -100,12 +114,12 @@ void NotifyClient::setAlertMinimum(int value) {
     emit alertPolicyChanged();
 }
 void NotifyClient::setMuted(const QString &name, bool muted) {
-    if (!topics(m_topic).contains(name) || m_muted.contains(name) == muted) return;
+    if (!(m_accountKnown ? m_accountNames : topics(m_topic)).contains(name) || m_muted.contains(name) == muted) return;
     if (muted) m_muted.insert(name); else m_muted.remove(name);
     emit alertPolicyChanged();
 }
 bool NotifyClient::allowsAlert(const QString &topic, int priority, qint64 time, qint64 start) const {
-    return m_desktopAlertsEnabled && topics(m_topic).contains(topic) && !m_muted.contains(topic)
+    return m_desktopAlertsEnabled && (m_accountKnown ? m_accountNames : topics(m_topic)).contains(topic) && !m_muted.contains(topic)
         && priority >= m_alertMinimum && priority <= 5 && time > start;
 }
 void NotifyClient::notifyDesktop() const {
@@ -186,7 +200,7 @@ QNetworkRequest NotifyClient::makeRequest(const QString &suffix) const {
 
 QStringList NotifyClient::liveTopics() const {
     QStringList result;
-    for (const auto &name : topics(m_topic)) if (m_streams.contains(name) && m_streams.value(name)->online) result.append(name);
+    for (const auto &name : (m_accountKnown ? m_accountNames : topics(m_topic))) if (m_streams.contains(name) && m_streams.value(name)->online) result.append(name);
     return result;
 }
 
@@ -215,11 +229,129 @@ void NotifyClient::refresh() {
     if (!ready()) return;
     m_active = true;
     if (!m_sessionStart) m_sessionStart = QDateTime::currentSecsSinceEpoch();
-    const auto names = topics(m_topic);
+    m_accountTimer.start();
+    syncTopics();
+}
+
+void NotifyClient::syncTopics() {
+    if (!m_active || !ready() || m_accountReply) return;
+    accountRequest(QStringLiteral("GET"));
+}
+
+void NotifyClient::addAccountTopic(const QString &name) {
+    if (!m_active || !m_accountKnown || m_accountReply || topics(name) != QStringList{name} || m_accountNames.contains(name)) return;
+    accountRequest(QStringLiteral("POST"), name);
+}
+
+void NotifyClient::removeAccountTopic(const QString &name) {
+    if (!m_active || !m_accountKnown || m_accountReply || !m_accountBases.contains(name)) return;
+    accountRequest(QStringLiteral("DELETE"), name);
+}
+
+void NotifyClient::accountRequest(const QString &method, const QString &name) {
+    const auto epoch = m_configurationEpoch;
+    auto request = makeRequest(method == "GET" ? QStringLiteral("/v1/account") : QStringLiteral("/v1/account/subscription"));
+    QNetworkReply *reply = nullptr;
+    if (method == "POST") {
+        request.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
+        const QUrl base(m_serverUrl);
+        QUrl origin = base; origin.setPath(QString());
+        reply = m_network.post(request, QJsonDocument(QJsonObject{{"base_url", origin.toString()}, {"topic", name}}).toJson(QJsonDocument::Compact));
+    } else if (method == "DELETE") {
+        request.setRawHeader("X-BaseURL", m_accountBases.value(name).toUtf8());
+        request.setRawHeader("X-Topic", name.toUtf8());
+        reply = m_network.deleteResource(request);
+    } else reply = m_network.get(request);
+    m_accountReply = reply;
+    m_accountStatus = QStringLiteral("Synchronizing account topics…");
+    emit accountTopicsChanged();
+    auto data = QSharedPointer<QByteArray>::create();
+    reply->setReadBufferSize(16384);
+    connect(reply, &QIODevice::readyRead, this, [reply, data]() {
+        data->append(reply->readAll());
+        if (data->size() > 2 * 1024 * 1024) reply->abort();
+    });
+    connect(reply, &QNetworkReply::finished, this, [this, reply, data, epoch, method]() {
+        if (epoch != m_configurationEpoch || m_accountReply != reply) { reply->deleteLater(); return; }
+        m_accountReply.clear();
+        data->append(reply->readAll());
+        const auto code = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        const bool ok = reply->error() == QNetworkReply::NoError && code == 200 && data->size() <= 2 * 1024 * 1024;
+        reply->deleteLater();
+        if (method != "GET") {
+            m_accountStatus = (ok || (method == "POST" && code == 409)) ? QStringLiteral("Refreshing account topics") : QStringLiteral("Change unconfirmed · refreshing account");
+            emit accountTopicsChanged();
+            syncTopics();
+            return;
+        }
+        if (ok) {
+            QJsonParseError error;
+            const auto document = QJsonDocument::fromJson(*data, &error);
+            const auto object = document.object();
+            const auto username = object.value("username").toString();
+            const auto subscriptions = object.value("subscriptions");
+            if (error.error == QJsonParseError::NoError && document.isObject() && !username.isEmpty() && username != "*" &&
+                (subscriptions.isUndefined() || subscriptions.isNull() || subscriptions.isArray()) && subscriptions.toArray().size() <= 512) {
+                QStringList names;
+                QHash<QString, QString> bases;
+                int other = 0;
+                bool valid = true;
+                const QUrl expected(m_serverUrl);
+                for (const auto &value : subscriptions.toArray()) {
+                    const auto item = value.toObject();
+                    if (!item.value("base_url").isString() || !item.value("topic").isString()) { valid = false; break; }
+                    const auto raw = item.value("base_url").toString();
+                    const auto name = item.value("topic").toString();
+                    const QUrl base(raw, QUrl::StrictMode);
+                    if (raw.size() > 2048 || name.size() > 256) { valid = false; break; }
+                    if (validConnection(raw, m_apiToken, name) && topics(name) == QStringList{name} &&
+                        base.host().compare(expected.host(), Qt::CaseInsensitive) == 0 && base.port(443) == expected.port(443)) {
+                        if (!names.contains(name)) { names.append(name); bases.insert(name, raw); }
+                    } else ++other;
+                }
+                if (valid) {
+                    names.sort();
+                    m_accountKnown = true;
+                                    m_accountNames = names;
+                    m_accountBases = bases;
+                    m_accountStatus = QStringLiteral("Synced %1 account topics").arg(names.size());
+                    if (names.size() > 8) m_accountStatus += QStringLiteral(" · first 8 live");
+                    if (other) m_accountStatus += QStringLiteral(" · other-server or unsupported topics retained");
+                    emit accountTopicsChanged();
+                    applyTopics(names.mid(0, 8));
+                    return;
+                }
+            }
+        }
+        if (!m_accountKnown && (code == 404 || code == 405)) {
+            m_accountStatus = QStringLiteral("Account sync unavailable · manual topics");
+            applyTopics(topics(m_topic));
+        } else {
+            m_accountStatus = code ? QStringLiteral("Account sync unconfirmed (HTTP %1) · retrying").arg(code) : QStringLiteral("Account sync unavailable · retrying");
+        }
+        emit accountTopicsChanged();
+    });
+}
+
+void NotifyClient::applyTopics(const QStringList &names) {
+    const auto existing = m_streams.keys();
+    for (const auto &name : existing) {
+        if (names.contains(name)) continue;
+        const auto state = m_streams.take(name);
+        if (state->reply) {
+            auto reply = state->reply;
+            state->reply.clear();
+            reply->abort();
+        }
+        if (state->manager) state->manager->deleteLater();
+    }
+    const auto oldSize = m_messages.size();
+    m_messages.erase(std::remove_if(m_messages.begin(), m_messages.end(), [&names](const QVariant &v) {
+        return !names.contains(v.toMap().value("topic").toString());
+    }), m_messages.end());
+    if (m_messages.size() != oldSize) emit messagesChanged();
     for (const auto &name : names) {
         if (!m_streams.contains(name)) m_streams.insert(name, QSharedPointer<StreamState>::create());
-    }
-    for (const auto &name : names) {
         const auto state = m_streams.value(name);
         if (!state->reply && !state->waiting && !state->blocked) startTopic(name, state);
     }

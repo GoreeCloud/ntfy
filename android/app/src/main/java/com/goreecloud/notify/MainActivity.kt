@@ -44,6 +44,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -103,9 +105,19 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
         if (basic != null) { username = basic.first; password = basic.second } else accessToken = value
     }
     var topic by remember { mutableStateOf(BackgroundSession.config?.topic ?: "general") }
-    val subscribed = remember(topic) { runCatching { NotifyApi.topics(topic) }.getOrDefault(emptyList()) }
-    var publishTopic by remember(topic) { mutableStateOf("") }
-    var filterTopic by remember(topic) { mutableStateOf("") }
+    val localTopics = remember(topic) { runCatching { NotifyApi.topics(topic) }.getOrDefault(emptyList()) }
+    var accountTopics by remember { mutableStateOf<AccountTopicSnapshot?>(null) }
+    var accountUnsupported by remember { mutableStateOf(false) }
+    var syncStatus by remember { mutableStateOf("Account topics not synchronized") }
+    var syncBusy by remember { mutableStateOf(false) }
+    var syncRefresh by remember { mutableIntStateOf(0) }
+    var pendingRemoval by remember { mutableStateOf<String?>(null) }
+    val syncLock = remember { Mutex() }
+    val subscribed = accountTopics?.names ?: if (accountUnsupported) localTopics else emptyList()
+    val streamTopics = subscribed.take(AccountTopics.LIVE_LIMIT)
+    val streamList = streamTopics.joinToString(",")
+    var publishTopic by remember(streamList) { mutableStateOf("") }
+    var filterTopic by remember(streamList) { mutableStateOf("") }
     var title by remember { mutableStateOf("") }
     var body by remember { mutableStateOf("") }
     var draftTags by remember { mutableStateOf("") }
@@ -150,10 +162,10 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
     val requested = !restoringLogin && connected && valid
     var foregroundLive by remember { mutableStateOf(emptySet<String>()) }
     var foregroundRejected by remember { mutableStateOf(emptyMap<String, Int>()) }
-    val liveTopics = if (!requested) emptySet() else if (backgroundEnabled) background.liveTopics else foregroundLive
-    val rejected = if (!requested) emptyMap() else if (backgroundEnabled) background.rejected else foregroundRejected
+    val liveTopics = (if (!requested) emptySet() else if (backgroundEnabled) background.liveTopics else foregroundLive).intersect(streamTopics.toSet())
+    val rejected = (if (!requested) emptyMap() else if (backgroundEnabled) background.rejected else foregroundRejected).filterKeys { it in streamTopics }
     val ready = requested && liveTopics.isNotEmpty()
-    val failed = requested && subscribed.isNotEmpty() && rejected.size == subscribed.size
+    val failed = requested && streamTopics.isNotEmpty() && rejected.size == streamTopics.size
 
 
     // Live subscription while STARTED. Keep only bounded session memory.
@@ -175,7 +187,7 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
                 status = "Restoring saved login…"
             } else if (saved != null) {
                 val current = BackgroundSession.config
-                savedLogin = current != null && current.server == saved.server && current.token == saved.token && current.topic == saved.topics
+                savedLogin = current != null && current.server == saved.server && current.token == saved.token
             }
         } catch (e: kotlinx.coroutines.CancellationException) { throw e }
         catch (_: Exception) {
@@ -186,7 +198,7 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
     }
     // Complete the bounded atomic write once started, even if the activity
     // is recreated; do not permit another connection operation during it.
-    val liveForRemembering by rememberUpdatedState(ready)
+    val liveForRemembering by rememberUpdatedState(ready || accountTopics != null)
     LaunchedEffect(connected, server, token, topic, restoringLogin) {
         if (!restoringLogin && connected && !savedLogin && loginStoreError.isEmpty()) {
             snapshotFlow { liveForRemembering }.first { it }
@@ -199,6 +211,60 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
             catch (_: Exception) {
                 loginStoreError = "Could not securely remember login. You are connected for this session only."
             } finally { profileBusy = false }
+        }
+    }
+
+    // Poll the native account endpoint on start/resume and every 30 seconds.
+    // A failed fetch never clears the last confirmed snapshot or uploads local defaults.
+    LaunchedEffect(server, token, requested, lifecycle, syncRefresh) {
+        if (!requested) return@LaunchedEffect
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (isActive) {
+                syncLock.withLock {
+                    try {
+                        val next = AccountTopics.fetch(server, token)
+                        accountTopics = next
+                        accountUnsupported = false
+                        syncStatus = "Synced with your account"
+                        if (backgroundEnabled) BackgroundSession.config?.replaceTopics(next.names.take(AccountTopics.LIVE_LIMIT).joinToString(","))
+                        if (next.names.isEmpty()) status = "Signed in · no account topics"
+                    } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                    catch (e: AccountTopicFailure) {
+                        if (accountTopics == null && e.code in listOf(404,405)) accountUnsupported = true
+                        if (accountTopics == null && !accountUnsupported) status = SubscriptionState.reason(e.code)
+                        syncStatus = if (accountUnsupported) "Account sync unavailable · local topics only"
+                            else "Account sync rejected (HTTP ${e.code}) · retrying"
+                    } catch (_: Exception) { syncStatus = "Account sync unavailable · retrying" }
+                }
+                delay(30_000)
+            }
+        }
+    }
+    fun changeAccountTopic(name: String, remove: Boolean) {
+        val snapshot = accountTopics ?: return
+        if (!requested || syncBusy || loginBusy) return
+        val epoch = sessionEpoch
+        val origin = server
+        val credential = token
+        syncBusy = true
+        scope.launch {
+            try {
+                syncLock.withLock {
+                    if (epoch != sessionEpoch) return@withLock
+                    if (remove) {
+                        snapshot.subscriptions.filter { it.topic == name }.forEach { AccountTopics.remove(origin, credential, it) }
+                    } else AccountTopics.add(origin, credential, name)
+                    val next = AccountTopics.fetch(origin, credential)
+                    if (epoch == sessionEpoch) {
+                        accountTopics = next
+                        if (backgroundEnabled) BackgroundSession.config?.replaceTopics(next.names.take(AccountTopics.LIVE_LIMIT).joinToString(","))
+                        syncStatus = if ((name in next.names) != remove) "Synced with your account" else "Change not confirmed · refresh"
+                        if (!remove && name in next.names) newTopic = ""
+                    }
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (_: Exception) { if (epoch == sessionEpoch) syncStatus = "Change unconfirmed · refresh before retrying" }
+            finally { syncBusy = false; if (epoch == sessionEpoch) syncRefresh++ }
         }
     }
 
@@ -218,16 +284,16 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
                 alertsEnabled = false
                 status = "Background stopped · reconnecting in app"
             } else {
-                messages = background.messages
+                messages = background.messages.filter { it.topic in streamTopics }
                 status = background.status
             }
         }
     }
-    LaunchedEffect(server, token, topic, requested, lifecycle, backgroundEnabled) {
+    LaunchedEffect(server, token, streamList, requested, lifecycle, backgroundEnabled) {
         if (backgroundEnabled) return@LaunchedEffect
-        messages = emptyList()
+        messages = if (requested) messages.filter { it.topic in streamTopics } else emptyList()
         foregroundLive = emptySet(); foregroundRejected = emptyMap()
-        if (!requested) return@LaunchedEffect
+        if (!requested || streamList.isEmpty()) return@LaunchedEffect
         val seen = LinkedHashSet<String>()
         val cursors = mutableMapOf<String, String>()
         val sessionStart = java.time.Instant.now().epochSecond
@@ -239,7 +305,7 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
             foregroundLive = emptySet(); foregroundRejected = emptyMap()
             val foregroundEpoch = sessionEpoch
             try {
-            NotifyApi.subscriptions(server, token, topic, cursors).collect { event ->
+            NotifyApi.subscriptions(server, token, streamList, cursors).collect { event ->
                 if (event.open) {
                     online.add(event.topic)
                     if (event.truncated) truncated.add(event.topic)
@@ -248,7 +314,7 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
                 if (event.blocked) blocked[event.topic] = event.rejectionCode ?: 400
                 foregroundLive = online.toSet()
                 foregroundRejected = blocked.toMap()
-                status = SubscriptionState.status(subscribed.size, online, blocked, truncated.isNotEmpty())
+                status = SubscriptionState.status(streamTopics.size, online, blocked, truncated.isNotEmpty())
                 event.notice?.let { notice ->
                     if (seen.add(notice.topic + ":" + notice.id)) {
                         cursors[notice.topic] = notice.id
@@ -265,7 +331,7 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
                 if (sessionEpoch == foregroundEpoch) foregroundLive = emptySet()
                 if (BackgroundSession.config == null && sessionEpoch == foregroundEpoch) {
                     foregroundManager.cancel(1702)
-                    if (sessionEpoch == foregroundEpoch) status = SubscriptionState.status(subscribed.size, emptySet(), blocked, truncated.isNotEmpty())
+                    if (sessionEpoch == foregroundEpoch) status = SubscriptionState.status(streamTopics.size, emptySet(), blocked, truncated.isNotEmpty())
                 }
             }
         }
@@ -372,6 +438,7 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
                                     failed -> NotifyEmptyState("Sign-in failed", "No topic was accepted. Check account and topic permissions.", R.drawable.gc_bell) {
                                         Button(onClick = { page = "settings" }) { Text("Review connection") }
                                     }
+                                    requested && accountTopics != null && subscribed.isEmpty() -> MessageInboxEmpty("No subscribed topics", "Add a topic in Topics to sync it across devices.")
                                     requested && !ready && messages.isEmpty() -> NotifyEmptyState("Waiting for connection", "No subscription has been confirmed yet.", R.drawable.gc_bell) {
                                         OutlinedButton(onClick = { page = "settings" }) { Text("Connection settings") }
                                     }
@@ -412,9 +479,16 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
                             Text("Topics", style = MaterialTheme.typography.headlineLarge)
                             Text("Manage your subscription topics.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                             NotifyPanel {
-                                Text(if (requested) "Session topics" else "Configured topics", style = MaterialTheme.typography.titleMedium)
-                                if (subscribed.isEmpty()) Text("Enter valid topic names in Settings.")
-                                subscribed.forEach { name ->
+                                Text(if (accountTopics != null) "Synced account topics" else if (requested) "Local / pending topics" else "Configured topics", style = MaterialTheme.typography.titleMedium)
+                                if (requested) {
+                                    Text(syncStatus, style = MaterialTheme.typography.bodySmall)
+                                    OutlinedButton(enabled = !syncBusy, onClick = { syncRefresh++ }) { Text("Sync now") }
+                                }
+                                if ((accountTopics?.otherCount ?: 0) > 0) Text("Other-server or unsupported subscriptions are retained on your account, not connected here.", style = MaterialTheme.typography.bodySmall)
+                                if (subscribed.size > AccountTopics.LIVE_LIMIT) Text("All ${subscribed.size} topics listed; only the first ${AccountTopics.LIVE_LIMIT} receive live messages in this build.", style = MaterialTheme.typography.bodySmall)
+                                val shown = if (requested) subscribed else localTopics
+                                if (shown.isEmpty()) Text(if (accountTopics != null) "No topics on this account." else "No synchronized topics yet.")
+                                shown.forEach { name ->
                                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                         Icon(painterResource(R.drawable.gc_bell), null, tint = MaterialTheme.colorScheme.primary)
                                         Spacer(Modifier.width(12.dp))
@@ -423,28 +497,48 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
                                             Text(when {
                                                 name in rejected -> SubscriptionState.reason(rejected.getValue(name))
                                                 name in liveTopics -> "Live"
+                                                requested && name !in streamTopics -> "Synced · live limit"
                                                 requested -> "Connecting / retrying"
                                                 else -> "Not connected"
                                             }, style = MaterialTheme.typography.bodySmall)
                                         }
-                                        if (!connected && !loginBusy) TextButton(enabled = subscribed.size > 1,
-                                            onClick = { topic = subscribed.filter { it != name }.joinToString(",") }) { Text("Remove") }
+                                        if (accountTopics != null && requested) TextButton(enabled = !syncBusy && !loginBusy,
+                                            onClick = { pendingRemoval = name }) { Text("Remove") }
+                                        else if (!connected && !loginBusy) TextButton(enabled = localTopics.size > 1,
+                                            onClick = { topic = localTopics.filter { it != name }.joinToString(",") }) { Text("Remove") }
                                     }
                                 }
-                                if (!connected && !loginBusy) {
+                                if (accountTopics != null && requested && !loginBusy) {
+                                    val candidate = newTopic.trim()
+                                    OutlinedTextField(value = newTopic, onValueChange = { newTopic = it.take(65) }, modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("Add account topic") })
+                                    Button(enabled = !syncBusy && candidate !in subscribed &&
+                                        runCatching { NotifyApi.topics(candidate) == listOf(candidate) }.getOrDefault(false),
+                                        onClick = { changeAccountTopic(candidate, false) }) { Text("Add & sync") }
+                                    Text("Adds to your account on every compatible device. Server permissions are unchanged.", style = MaterialTheme.typography.bodySmall)
+                                    val missing = localTopics.filter { it !in subscribed }
+                                    missing.forEach { name ->
+                                        TextButton(enabled = !syncBusy, onClick = { changeAccountTopic(name, false) }) { Text("Sync local #$name") }
+                                    }
+                                } else if (!connected && !loginBusy) {
                                     val candidate = newTopic.trim()
                                     OutlinedTextField(value = newTopic, onValueChange = { newTopic = it.take(65) },
                                         modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("Add topic") })
-                                    Button(enabled = subscribed.size < 8 && candidate !in subscribed &&
+                                    Button(enabled = localTopics.size < 8 && candidate !in localTopics &&
                                         runCatching { NotifyApi.topics(candidate) == listOf(candidate) }.getOrDefault(false),
-                                        onClick = { topic = (subscribed + candidate).joinToString(","); newTopic = "" }) { Text("Add subscription") }
+                                        onClick = { topic = (localTopics + candidate).joinToString(","); newTopic = "" }) { Text("Add subscription") }
                                     Text("Adding a subscription does not create server permissions.", style = MaterialTheme.typography.bodySmall)
                                 }
                                 OutlinedButton(onClick = { page = "settings" }, modifier = Modifier.fillMaxWidth()) {
                                     Text(if (connected) "Connection settings" else "Advanced connection settings")
                                 }
                             }
-                            Text("Topic names are private to your session. Sign out before editing subscriptions.", style = MaterialTheme.typography.bodySmall)
+                            Text("Account topics are shared across compatible clients. Removing a subscription does not delete messages or change permissions.", style = MaterialTheme.typography.bodySmall)
+                            pendingRemoval?.let { name ->
+                                AlertDialog(onDismissRequest = { pendingRemoval = null }, title = { Text("Remove #$name from account?") },
+                                    text = { Text("This removes the subscription on all synchronized devices, not the server topic or its messages.") },
+                                    confirmButton = { TextButton(onClick = { pendingRemoval = null; changeAccountTopic(name, true) }) { Text("Remove") } },
+                                    dismissButton = { TextButton(onClick = { pendingRemoval = null }) { Text("Cancel") } })
+                            }
                         }
                         "compose" -> {
                             Text("Compose", style = MaterialTheme.typography.headlineLarge)
@@ -561,15 +655,16 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
             }
             OutlinedTextField(
                 value = topic, onValueChange = { topic = it.take(601) }, enabled = !connected && !loginBusy,
-                label = { Text("Topics (comma-separated, up to 8)") },
-                isError = topic.isNotEmpty() && subscribed.isEmpty(),
+                label = { Text("Local topics (manual fallback, up to 8)") },
+                isError = topic.isNotEmpty() && localTopics.isEmpty(),
                 modifier = Modifier.fillMaxWidth(), singleLine = true
             )
-            Button(modifier = Modifier.fillMaxWidth(), enabled = !loginBusy && (connected || valid && loginStoreError.isEmpty()), onClick = {
+            Button(modifier = Modifier.fillMaxWidth(), enabled = !loginBusy && !syncBusy && (connected || valid && loginStoreError.isEmpty()), onClick = {
                 if (connected) {
                     val wasFailed = failed
                     profileBusy = true
                     connected = false
+                    accountTopics = null; accountUnsupported = false; pendingRemoval = null; syncStatus = "Account topics not synchronized"
                     foregroundLive = emptySet(); foregroundRejected = emptyMap()
                     clearSessionDraft()
                     if (backgroundEnabled) BackgroundSession.stop(context)
@@ -589,10 +684,7 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
                             status = "Sign-out storage cleanup incomplete"
                         } finally { profileBusy = false }
                     }
-                } else if (backgroundEnabled) {
-                    connected = BackgroundSession.start(context, BackgroundSession.Config(server, token, topic, alertsEnabled, mutedTopics.toSet(), alertMinimum))
-                    status = if (connected) "Starting background subscription" else "Background start blocked · check notification permission and channel"
-                } else { connected = true; status = "Connecting…" }
+                } else { connected = true; backgroundEnabled = false; status = "Connecting · syncing account topics…" }
             }) { Text(if (failed) "Edit sign-in details" else if (connected) "Sign out" else if (restoringLogin) "Restoring login…" else "Sign in") }
 
                             }
@@ -674,8 +766,13 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text("Keep receiving in background", Modifier.weight(1f))
-                Switch(checked = backgroundEnabled, enabled = !connected && !loginBusy,
-                    onCheckedChange = { backgroundEnabled = it })
+                Switch(checked = backgroundEnabled, enabled = requested && streamTopics.isNotEmpty() && !loginBusy && !syncBusy,
+                    onCheckedChange = { enabled ->
+                        if (enabled) {
+                            backgroundEnabled = BackgroundSession.start(context, BackgroundSession.Config(server, token, streamList, alertsEnabled, mutedTopics.toSet(), alertMinimum, accountTopics != null))
+                            if (!backgroundEnabled) status = "Background start blocked · check notification permission and channel"
+                        } else { BackgroundSession.stop(context); backgroundEnabled = false }
+                    })
             }
             Text("Optional session-only service. Requires visible Android notification permission; " +
                 "stop via Sign out in the app or Stop background in the ongoing notification. Background delivery does not restart after reboot or process death; opening NTFY restores your login.",

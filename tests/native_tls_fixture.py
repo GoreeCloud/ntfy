@@ -34,6 +34,7 @@ def run_fixture(run_client, background=False, basic=False):
         lock = threading.Lock()
         finish = threading.Event()
         stamp = int(time.time())
+        account_names = set(("alpha","beta","gamma","delta","epsilon","zeta","redirect","denied"))
 
         def frame(topic, mid, event="message", body=""):
             return json.dumps({"event": event, "topic": topic, "id": mid,
@@ -54,6 +55,15 @@ def run_fixture(run_client, background=False, basic=False):
                 self.send_error(401)
                 return False
 
+            def json_reply(self, value):
+                payload = json.dumps(value).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+                self.wfile.flush()
+
             def do_GET(self):
                 path = urllib.parse.urlsplit(self.path)
                 with lock:
@@ -65,6 +75,13 @@ def run_fixture(run_client, background=False, basic=False):
                     self.send_error(403)
                     return
                 if not self.check_token():
+                    return
+                if path.path == "/v1/account":
+                    base = "https://127.0.0.1:" + str(self.server.server_port)
+                    with lock:
+                        subscriptions = [{"base_url":base,"topic":name} for name in sorted(account_names)]
+                    subscriptions.append({"base_url":"https://other.example.invalid","topic":"foreign"})
+                    self.json_reply({"username":"fixture","subscriptions":subscriptions})
                     return
                 if path.path == "/redirect/json":
                     self.send_response(302)
@@ -132,13 +149,34 @@ def run_fixture(run_client, background=False, basic=False):
                 except (BrokenPipeError, ConnectionResetError, ssl.SSLError):
                     pass
 
+            def do_DELETE(self):
+                if not self.check_token(): return
+                base = "https://127.0.0.1:" + str(self.server.server_port)
+                if self.path != "/v1/account/subscription" or self.headers.get("X-BaseURL") != base or self.headers.get("X-Topic") != "zz-added":
+                    self.send_error(400); return
+                with lock:
+                    account_names.discard("zz-added")
+                    state["account_delete"] += 1
+                self.json_reply({"success":True})
+
             def do_POST(self):
                 with lock:
                     state["requests"] += 1
-                    state["publish"] += 1
                 if not self.check_token():
                     return
                 size = int(self.headers.get("Content-Length", "0"))
+                if self.path == "/v1/account/subscription" and 0 < size <= 8192:
+                    value = json.loads(self.rfile.read(size))
+                    base = "https://127.0.0.1:" + str(self.server.server_port)
+                    if value != {"base_url":base,"topic":"zz-added"}:
+                        self.send_error(400); return
+                    with lock:
+                        account_names.add("zz-added")
+                        state["account_add"] += 1
+                    self.json_reply(value)
+                    return
+                with lock:
+                    state["publish"] += 1
                 if self.path != "/" or not 0 < size <= 8192:
                     self.send_error(400)
                     return
@@ -201,6 +239,9 @@ def run_fixture(run_client, background=False, basic=False):
                     assert all(state[x + "_initial"] >= 1 for x in ("gamma", "delta", "epsilon", "zeta"))
                     assert state["/redirect/json"] == 1 and state["/denied/json"] == 1
                     assert state["publish"] == 1 and state["/sink"] == 0
+                    assert state["/v1/account"] >= 1 and state["/foreign/json"] == 0
+                    assert state["account_add"] == 1 and state["account_delete"] == 1
+                    assert "zz-added" not in account_names
                 print("PASS native TLS trust, hostname, redirect refusal, topic isolation and publish under concurrent subscriptions")
             finally:
                 finish.set()

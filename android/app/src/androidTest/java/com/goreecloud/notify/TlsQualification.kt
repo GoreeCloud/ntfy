@@ -44,6 +44,15 @@ internal object TlsQualification {
                     }.exceptionOrNull()
                     check(failure is SSLException) { "TLS did not fail with a certificate/hostname error" }
                 } else {
+                    val snapshot = AccountTopics.fetch(server, token)
+                    check(snapshot.names.toSet() == setOf("alpha","beta","gamma","delta","epsilon","zeta","redirect","denied"))
+                    check(snapshot.otherCount == 1)
+                    check(runCatching { AccountTopics.parse(server, """{"username":"*"}""") }.isFailure)
+                    AccountTopics.add(server, token, "zz-added")
+                    val added = AccountTopics.fetch(server, token)
+                    check(added.names.size == 9 && "zz-added" in added.names)
+                    AccountTopics.remove(server, token, added.subscriptions.single { it.topic == "zz-added" })
+                    check(AccountTopics.fetch(server, token).names == snapshot.names)
                     val cursors = mutableMapOf<String, String>()
                     val seen = mutableSetOf<String>()
                     val online = mutableSetOf<String>()
