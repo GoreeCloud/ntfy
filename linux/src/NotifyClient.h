@@ -22,6 +22,7 @@ class NotifyClient final : public QObject {
     Q_PROPERTY(QString apiToken READ apiToken WRITE setApiToken NOTIFY settingsChanged)
     Q_PROPERTY(QString topic READ topic WRITE setTopic NOTIFY settingsChanged)
     Q_PROPERTY(QVariantList messages READ messages NOTIFY messagesChanged)
+    Q_PROPERTY(int unreadCount READ unreadCount NOTIFY messagesChanged)
     Q_PROPERTY(QStringList liveTopics READ liveTopics NOTIFY liveTopicsChanged)
     Q_PROPERTY(QString status READ status NOTIFY statusChanged)
     Q_PROPERTY(bool publishing READ publishing NOTIFY publishingChanged)
@@ -37,6 +38,9 @@ public:
     QString topic() const { return m_topic; }
     QVariantList messages() const { return m_messages; }
     QStringList liveTopics() const;
+    int unreadCount() const;
+    Q_INVOKABLE void toggleMark(const QString &topic, const QString &id, bool star);
+    Q_INVOKABLE void markAllRead();
     QString status() const { return m_status; }
     bool publishing() const { return !m_publish.isNull(); }
     bool desktopAlertsEnabled() const { return m_desktopAlertsEnabled; }
@@ -51,7 +55,7 @@ public:
     void setApiToken(const QString &value);
     void setTopic(const QString &value);
 
-    Q_INVOKABLE QVariantList filterMessages(const QString &query, int minimumPriority, const QVariantList &source, const QString &topicFilter = QString()) const;
+    Q_INVOKABLE QVariantList filterMessages(const QString &query, int minimumPriority, const QVariantList &source, const QString &topicFilter = QString(), const QString &mode = QString()) const;
     Q_INVOKABLE QStringList topics(const QString &value) const;
     Q_INVOKABLE QString basicCredential(const QString &user, const QString &password) const { return NotifyCredential::basic(user, password); }
     Q_INVOKABLE QStringList basicParts(const QString &value) const { return NotifyCredential::parts(value); }

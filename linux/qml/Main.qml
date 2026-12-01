@@ -60,8 +60,8 @@ ApplicationWindow {
     property string selectedPublishTopic: ""
     property string publishStatus: ""
     property var subscribedTopics: notify.topics(topicInput.text)
-    property var filteredMessages: notify.filterMessages(searchInput.text, minimumPriority.currentIndex + 1, notify.messages, topicFilter.currentIndex > 0 ? topicFilter.currentText : "")
-    onConnectedChanged: if (!connected) { notify.desktopAlertsEnabled = false; notify.alertMinimum = 1; for (var i = 0; i < root.subscribedTopics.length; ++i) notify.setMuted(root.subscribedTopics[i], false); searchInput.clear(); minimumPriority.currentIndex = 0; topicFilter.currentIndex = 0; publishTarget.currentIndex = -1; selectedPublishTopic = ""; noticeTitle.clear(); noticeBody.clear(); noticePriority.currentIndex = 2; publishStatus = "" }
+    property var filteredMessages: notify.filterMessages(searchInput.text, minimumPriority.currentIndex + 1, notify.messages, topicFilter.currentIndex > 0 ? topicFilter.currentText : "", inboxMode.currentText)
+    onConnectedChanged: if (!connected) { notify.desktopAlertsEnabled = false; notify.alertMinimum = 1; for (var i = 0; i < root.subscribedTopics.length; ++i) notify.setMuted(root.subscribedTopics[i], false); searchInput.clear(); inboxMode.currentIndex = 0; minimumPriority.currentIndex = 0; topicFilter.currentIndex = 0; publishTarget.currentIndex = -1; selectedPublishTopic = ""; noticeTitle.clear(); noticeBody.clear(); noticePriority.currentIndex = 2; publishStatus = "" }
 
     onClosing: function(close) {
         if (keepInTray && trayAvailable && connected) {
@@ -347,6 +347,17 @@ ApplicationWindow {
                         Item { Layout.fillWidth: true }
                         Label { text: root.filteredMessages.length + " of " + notify.messages.length; color: GoreeTokens.softText }
                     }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Label { text: notify.unreadCount + " unread · Session only"; color: GoreeTokens.softText; Layout.fillWidth: true; wrapMode: Text.Wrap }
+                        Button { text: "Mark all read"; enabled: notify.unreadCount > 0; onClicked: notify.markAllRead() }
+                    }
+                    ComboBox {
+                        id: inboxMode
+                        Layout.fillWidth: true
+                        model: ["All", "Unread", "Starred"]
+                        Accessible.name: "Inbox view"
+                    }
                     TextField {
                         id: searchInput
                         Layout.fillWidth: true
@@ -373,7 +384,7 @@ ApplicationWindow {
                             model: ["All", "Low", "Default", "High", "Urgent"]
                             Accessible.name: "Minimum priority"
                         }
-                        Button { text: "Clear"; onClicked: { searchInput.clear(); minimumPriority.currentIndex = 0; topicFilter.currentIndex = 0 } }
+                        Button { text: "Clear"; onClicked: { searchInput.clear(); inboxMode.currentIndex = 0; minimumPriority.currentIndex = 0; topicFilter.currentIndex = 0 } }
                     }
                     Label {
                         visible: root.filteredMessages.length === 0
@@ -407,6 +418,10 @@ ApplicationWindow {
                                 Label { textFormat: Text.PlainText; text: "#" + modelData.topic + " · Priority " + modelData.priority; color: GoreeTokens.softText }
                                 Label { textFormat: Text.PlainText; visible: !!modelData.title; text: modelData.title || ""; font.bold: true; color: GoreeTokens.text; wrapMode: Text.Wrap; Layout.fillWidth: true }
                                 Label { textFormat: Text.PlainText; text: modelData.body; color: GoreeTokens.text; wrapMode: Text.Wrap; Layout.fillWidth: true }
+                                RowLayout {
+                                    Button { text: modelData.read ? "Mark unread" : "Mark read"; onClicked: notify.toggleMark(modelData.topic, modelData.id, false) }
+                                    Button { text: modelData.starred ? "Unstar" : "Star"; onClicked: notify.toggleMark(modelData.topic, modelData.id, true) }
+                                }
                             }
                         }
                     }
