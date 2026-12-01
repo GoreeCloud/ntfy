@@ -23,6 +23,9 @@ class NotifyClient final : public QObject {
     Q_PROPERTY(QString topic READ topic WRITE setTopic NOTIFY settingsChanged)
     Q_PROPERTY(QVariantList messages READ messages NOTIFY messagesChanged)
     Q_PROPERTY(int unreadCount READ unreadCount NOTIFY messagesChanged)
+    Q_PROPERTY(QStringList accountTopics READ accountTopics NOTIFY accountTopicsChanged)
+    Q_PROPERTY(bool accountSynced READ accountSynced NOTIFY accountTopicsChanged)
+    Q_PROPERTY(QString accountStatus READ accountStatus NOTIFY accountTopicsChanged)
     Q_PROPERTY(QStringList liveTopics READ liveTopics NOTIFY liveTopicsChanged)
     Q_PROPERTY(QString status READ status NOTIFY statusChanged)
     Q_PROPERTY(bool publishing READ publishing NOTIFY publishingChanged)
@@ -38,6 +41,12 @@ public:
     QString topic() const { return m_topic; }
     QVariantList messages() const { return m_messages; }
     QStringList liveTopics() const;
+    QStringList accountTopics() const { return m_accountNames; }
+    bool accountSynced() const { return m_accountKnown; }
+    QString accountStatus() const { return m_accountStatus; }
+    Q_INVOKABLE void syncTopics();
+    Q_INVOKABLE void addAccountTopic(const QString &name);
+    Q_INVOKABLE void removeAccountTopic(const QString &name);
     int unreadCount() const;
     Q_INVOKABLE void toggleMark(const QString &topic, const QString &id, bool star);
     Q_INVOKABLE void markAllRead();
@@ -66,6 +75,7 @@ public:
     Q_INVOKABLE void publish(const QString &target, const QString &title, const QString &body, int priority, const QString &tags = QString());
 
 signals:
+    void accountTopicsChanged();
     void liveTopicsChanged();
     void publishingChanged();
     void publishSucceeded();
@@ -88,6 +98,8 @@ private:
         bool blocked = false;
         int rejectionCode = 0;
     };
+    void applyTopics(const QStringList &names);
+    void accountRequest(const QString &method, const QString &name = QString());
     void startTopic(const QString &topic, const QSharedPointer<StreamState> &state);
     void updateStreamStatus();
     bool ready();
@@ -102,6 +114,12 @@ private:
     QString m_status = QStringLiteral("Sign in to your notification server");
     QVariantList m_messages;
     QNetworkAccessManager m_network;
+    QTimer m_accountTimer;
+    QPointer<QNetworkReply> m_accountReply;
+    bool m_accountKnown = false;
+    QStringList m_accountNames;
+    QHash<QString, QString> m_accountBases;
+    QString m_accountStatus = QStringLiteral("Account topics not synchronized");
     QHash<QString, QSharedPointer<StreamState>> m_streams;
     QPointer<QNetworkReply> m_publish;
     QSet<QString> m_seen;

@@ -17,12 +17,19 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.collectLatest
 
 // Process-local only. No credential or topic is placed in an Intent, disk,
 // saved instance state, or notification. All mutations occur on the main thread.
 internal object BackgroundSession {
-    class Config(val server: String, val token: String, val topic: String, val alerts: Boolean,
-                 val mutedTopics: Set<String> = emptySet(), val alertMinimum: Int = 1)
+    class Config(val server: String, val token: String, topic: String, val alerts: Boolean,
+                 val mutedTopics: Set<String> = emptySet(), val alertMinimum: Int = 1,
+                 val accountSync: Boolean = false) {
+        private val mutableTopics = MutableStateFlow(topic)
+        val topic: String get() = mutableTopics.value
+        val topicChanges = mutableTopics.asStateFlow()
+        fun replaceTopics(value: String) { mutableTopics.value = value }
+    }
     data class State(val active: Boolean = false, val status: String = "Disconnected",
                      val messages: List<Notice> = emptyList(), val liveTopics: Set<String> = emptySet(),
                      val rejected: Map<String, Int> = emptyMap())
@@ -79,6 +86,7 @@ class BackgroundSubscription : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var worker: Job? = null
     private var consentMonitor: Job? = null
+    private var accountMonitor: Job? = null
     private val manager by lazy { getSystemService(NotificationManager::class.java) }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -143,16 +151,40 @@ class BackgroundSubscription : Service() {
                 delay(3000)
             }
         }
+        if (config.accountSync) accountMonitor = scope.launch {
+            while (isActive && BackgroundSession.config === config) {
+                delay(30_000)
+                try {
+                    val next = AccountTopics.fetch(config.server, config.token).names.take(AccountTopics.LIVE_LIMIT)
+                    if (BackgroundSession.config !== config) break
+                    config.replaceTopics(next.joinToString(","))
+                } catch (e: CancellationException) { throw e }
+                catch (_: Exception) { /* retain last confirmed topics; stream ACL still enforced */ }
+            }
+        }
         worker = scope.launch {
             val seen = LinkedHashSet<String>()
             val cursors = mutableMapOf<String, String>()
             val online = mutableSetOf<String>()
             val truncated = mutableSetOf<String>()
             val blocked = mutableMapOf<String, Int>()
-            val count = NotifyApi.topics(config.topic).size
             val start = java.time.Instant.now().epochSecond
             val throttle = AlertThrottle()
-            NotifyApi.subscriptions(config.server, config.token, config.topic, cursors).collect { event ->
+            config.topicChanges.collectLatest { list ->
+                online.clear(); truncated.clear(); blocked.clear()
+                val names = if (list.isEmpty()) emptyList() else NotifyApi.topics(list)
+                val count = names.size
+                cursors.keys.retainAll(names.toSet())
+                seen.retainAll { key -> names.any { key.startsWith(it + ":") } }
+                BackgroundSession.update("Background: syncing topics",
+                    messages = BackgroundSession.state.value.messages.filter { it.topic in names },
+                    liveTopics = emptySet(), rejected = emptyMap())
+                if (names.isEmpty()) {
+                    BackgroundSession.clear()
+                    stopSelf()
+                    return@collectLatest
+                }
+                NotifyApi.subscriptions(config.server, config.token, list, cursors).collect { event ->
                 if (BackgroundSession.config !== config) return@collect
                 if (event.open) {
                     online.add(event.topic)
@@ -180,6 +212,7 @@ class BackgroundSubscription : Service() {
                         }
                     }
                 }
+                }
             }
         }
         return START_NOT_STICKY
@@ -187,6 +220,7 @@ class BackgroundSubscription : Service() {
 
     override fun onDestroy() {
         consentMonitor?.cancel()
+        accountMonitor?.cancel()
         scope.cancel()
         BackgroundSession.serviceDestroyed()
         manager.cancel(1702)

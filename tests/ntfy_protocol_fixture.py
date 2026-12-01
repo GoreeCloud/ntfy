@@ -25,13 +25,13 @@ def main():
                "--publish", "127.0.0.1::80", "--tmpfs", "/fixture:rw,noexec,nosuid,size=16m",
                "-e", "NTFY_AUTH_FILE=/fixture/auth.db",
                "-e", "NTFY_CACHE_FILE=/fixture/cache.db",
-               "-e", "NTFY_AUTH_DEFAULT_ACCESS=deny-all", IMAGE, "serve")
+               "-e", "NTFY_AUTH_DEFAULT_ACCESS=deny-all", "-e", "NTFY_ENABLE_LOGIN=true", IMAGE, "serve")
         started = True
         port = docker("port", name, "80/tcp").strip().rsplit(":", 1)[1]
         base = "http://127.0.0.1:" + port
 
-        def request(path, token=None, body=None, basic=None):
-            headers = {"Accept": "application/x-ndjson"}
+        def request(path, token=None, body=None, basic=None, method=None, extra_headers=None):
+            headers = {"Accept": "application/x-ndjson", **(extra_headers or {})}
             if token:
                 headers["Authorization"] = "Bearer " + token
             if basic is not None:
@@ -40,7 +40,7 @@ def main():
                 headers["Content-Type"] = "application/json"
             payload = None if body is None else json.dumps(body).encode()
             return urllib.request.urlopen(
-                urllib.request.Request(base + path, headers=headers, data=payload), timeout=8)
+                urllib.request.Request(base + path, headers=headers, data=payload, method=method), timeout=8)
 
         for _ in range(40):
             try:
@@ -62,6 +62,18 @@ def main():
         if not match:
             raise RuntimeError("fixture token format unexpected")
         token = match.group()
+        subscription = {"base_url":"https://fixture.example.invalid","topic":"qualification"}
+        with request("/v1/account", basic=password) as response:
+            assert json.load(response)["username"] == "fixture"
+        with request("/v1/account/subscription", body=subscription, basic=password) as response:
+            assert response.status == 200
+        with request("/v1/account", token) as response:
+            assert any(x["base_url"] == subscription["base_url"] and x["topic"] == subscription["topic"] for x in json.load(response).get("subscriptions", []))
+        with request("/v1/account/subscription", token, method="DELETE", extra_headers={"X-BaseURL":subscription["base_url"],"X-Topic":subscription["topic"]}) as response:
+            assert response.status == 200
+        with request("/v1/account", basic=password) as response:
+            assert not json.load(response).get("subscriptions")
+        print("PASS real ntfy account subscription synchronization across Basic and bearer clients")
         for path, auth in [("/qualification/json?poll=1", None),
                            ("/unauthorized/json?poll=1", token),
                            ("/qualification,unauthorized/json?poll=1", token)]:

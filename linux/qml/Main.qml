@@ -111,7 +111,52 @@ ApplicationWindow {
 
     property string selectedPublishTopic: ""
     property string publishStatus: ""
-    property var subscribedTopics: notify.topics(topicInput.text)
+    Dialog {
+        id: accountTopicsDialog
+        title: "Synced account topics"
+        modal: true
+        anchors.centerIn: parent
+        width: Math.min(root.width - 32, 480)
+        standardButtons: Dialog.Close
+        property string removal: ""
+        ColumnLayout {
+            width: parent.width
+            Label { Layout.fillWidth: true; wrapMode: Text.Wrap; text: notify.accountStatus }
+            ScrollView {
+                Layout.fillWidth: true
+                Layout.preferredHeight: 220
+                clip: true
+                ColumnLayout {
+                    width: accountTopicsDialog.availableWidth
+                    Repeater {
+                        model: notify.accountTopics
+                        RowLayout {
+                            required property string modelData
+                            Layout.fillWidth: true
+                            Label { Layout.fillWidth: true; text: "#" + modelData; textFormat: Text.PlainText; elide: Text.ElideRight }
+                            Button { text: "Remove"; enabled: notify.accountSynced; onClicked: { accountTopicsDialog.removal = modelData; removeAccountDialog.open() } }
+                        }
+                    }
+                }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                TextField { id: newAccountTopic; Layout.fillWidth: true; maximumLength: 65; placeholderText: "Topic name" }
+                Button { text: "Add & sync"; enabled: notify.accountSynced && notify.topics(newAccountTopic.text).length === 1 && notify.topics(newAccountTopic.text)[0] === newAccountTopic.text; onClicked: { notify.addAccountTopic(newAccountTopic.text); newAccountTopic.clear() } }
+            }
+            Button { text: "Sync now"; onClicked: notify.syncTopics() }
+        }
+    }
+    Dialog {
+        id: removeAccountDialog
+        title: "Remove account subscription?"
+        modal: true
+        anchors.centerIn: parent
+        standardButtons: Dialog.Yes | Dialog.Cancel
+        Label { text: "Remove this subscription across devices? Messages and permissions remain unchanged."; wrapMode: Text.Wrap; width: 300 }
+        onAccepted: notify.removeAccountTopic(accountTopicsDialog.removal)
+    }
+    property var subscribedTopics: notify.accountSynced ? notify.accountTopics : notify.topics(topicInput.text)
     property var filteredMessages: notify.filterMessages(searchInput.text, minimumPriority.currentIndex + 1, notify.messages, topicFilter.currentIndex > 0 ? topicFilter.currentText : "", inboxMode.currentText)
     onConnectedChanged: if (!connected) { notify.desktopAlertsEnabled = false; notify.alertMinimum = 1; for (var i = 0; i < root.subscribedTopics.length; ++i) notify.setMuted(root.subscribedTopics[i], false); searchInput.clear(); inboxMode.currentIndex = 0; minimumPriority.currentIndex = 0; topicFilter.currentIndex = 0; publishTarget.currentIndex = -1; selectedPublishTopic = ""; noticeTitle.clear(); noticeBody.clear(); noticeTags.clear(); noticePriority.currentIndex = 2; publishStatus = "" }
 
@@ -243,9 +288,9 @@ ApplicationWindow {
                         }
                         Button {
                             Layout.fillWidth: true
-                            text: "Manage topics"
-                            enabled: !root.connected && !profiles.busy
-                            onClicked: topicManager.open()
+                            text: root.connected ? "Account topics" : "Manage local topics"
+                            enabled: !profiles.busy
+                            onClicked: { if (root.connected) accountTopicsDialog.open(); else topicManager.open() }
                         }
                     }
                 }
@@ -321,7 +366,7 @@ ApplicationWindow {
                     Layout.fillWidth: true
                 }
                 Label {
-                    text: notify.status
+                    text: notify.status + (root.connected ? " · " + notify.accountStatus : "")
                     color: GoreeTokens.softText
                     wrapMode: Text.Wrap
                     Layout.fillWidth: true

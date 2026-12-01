@@ -41,8 +41,24 @@ int main(int argc, char **argv) {
         !client.basicCredential("invalid:user", "password").isEmpty() ||
         !client.basicCredential("fixture", QString(257, 'x')).isEmpty()) return 8;
     client.setApiToken(basic ? credential : QStringLiteral("synthetic-fixture-token"));
-    client.setTopic(mode == "trusted" ? "alpha,beta,gamma,delta,epsilon,zeta,redirect,denied" : "alpha");
+    client.setTopic("local-only");
     bool submitted = false;
+    int syncPhase = 0;
+    QObject::connect(&client, &NotifyClient::accountTopicsChanged, &app, [&]() {
+        if (mode != "trusted" || !client.accountSynced()) return;
+        if (syncPhase == 1 && client.accountTopics().contains("zz-added")) {
+            syncPhase = 2;
+            QTimer::singleShot(0, &client, [&]() { client.removeAccountTopic("zz-added"); });
+        } else if (syncPhase == 2 && !client.accountTopics().contains("zz-added")) {
+            syncPhase = 3;
+            QTimer::singleShot(0, &client, [&]() {
+                client.stop();
+                if (!client.messages().isEmpty() || client.publishing()) { app.exit(6); return; }
+                qInfo("PASS account topic add, remove, readback and native TLS");
+                app.quit();
+            });
+        }
+    });
     QObject::connect(&client, &NotifyClient::messagesChanged, &app, [&]() {
         if (mode != "trusted") {
             if (!client.messages().isEmpty()) app.exit(3);
@@ -62,6 +78,7 @@ int main(int argc, char **argv) {
         }
         if (!submitted && ids == QSet<QString>{"a1", "a2", "b1", "b2"}) {
             if (!client.liveTopics().contains("beta") || client.liveTopics().contains("denied") || client.liveTopics().contains("redirect")) { app.exit(8); return; }
+            if (!client.accountSynced() || client.accountTopics().size() != 8 || client.accountTopics().contains("foreign") || client.accountTopics().contains("local-only")) { app.exit(11); return; }
             submitted = true;
             if (client.unreadCount() != 4) { app.exit(9); return; }
             client.toggleMark("alpha", "a1", false);
@@ -78,10 +95,8 @@ int main(int argc, char **argv) {
     });
     QObject::connect(&client, &NotifyClient::publishSucceeded, &app, [&]() {
         if (!submitted) { app.exit(5); return; }
-        client.stop();
-        if (!client.messages().isEmpty() || client.publishing()) { app.exit(6); return; }
-        qInfo("PASS native TLS stream, independent replay, deduplication, publish and disconnect");
-        app.quit();
+        syncPhase = 1;
+        client.addAccountTopic("zz-added");
     });
     QTimer::singleShot(mode == "trusted" ? 16000 : 3200, &app, [&]() {
         const bool passed = mode != "trusted" && client.messages().isEmpty() && !submitted;
