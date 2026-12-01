@@ -6,6 +6,7 @@ internal data class InboxMarks(val read: Set<String> = emptySet(), val starred: 
         val keys = messages.map(::key).toSet()
         return InboxMarks(read.intersect(keys), starred.intersect(keys))
     }
+    fun markRead(notice: Notice) = copy(read = read + key(notice))
     fun toggleRead(notice: Notice) = copy(read = toggle(read, key(notice)))
     fun toggleStar(notice: Notice) = copy(starred = toggle(starred, key(notice)))
     fun markAll(messages: List<Notice>) = copy(read = messages.map(::key).toSet())

@@ -112,6 +112,11 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
     var minimumPriority by remember { mutableIntStateOf(1) }
     var marks by remember { mutableStateOf(InboxMarks()) }
     var inboxMode by remember { mutableStateOf("All") }
+    var selectedNoticeKey by remember { mutableStateOf<String?>(null) }
+    val selectedNotice = messages.firstOrNull { InboxMarks.key(it) == selectedNoticeKey }
+    LaunchedEffect(messages, selectedNoticeKey) {
+        if (selectedNoticeKey != null && selectedNotice == null) selectedNoticeKey = null
+    }
     LaunchedEffect(messages) { marks = marks.retain(messages) }
     val unreadCount = messages.count { InboxMarks.key(it) !in marks.read }
     val filtered = remember(messages, search, minimumPriority, filterTopic, marks, inboxMode) {
@@ -122,7 +127,7 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
     var sessionEpoch by remember { mutableLongStateOf(0L) }
     var publishStatus by remember { mutableStateOf("") }
     fun clearSessionDraft() {
-        marks = InboxMarks(); inboxMode = "All"
+        marks = InboxMarks(); inboxMode = "All"; selectedNoticeKey = null
         sessionEpoch++
         publishJob?.cancel()
         publishJob = null
@@ -229,7 +234,9 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
         GoreeDestination("compose", "Compose") { Icon(painterResource(R.drawable.gc_plus), null) },
         GoreeDestination("settings", "Settings") { Icon(painterResource(R.drawable.gc_settings), null) }
     )
-    BackHandler(page != "inbox") { page = "inbox" }
+    BackHandler(page != "inbox" || selectedNoticeKey != null) {
+        if (page == "inbox") selectedNoticeKey = null else { page = "inbox"; selectedNoticeKey = null }
+    }
     Scaffold(
         modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)).imePadding(),
         containerColor = MaterialTheme.colorScheme.background,
@@ -244,85 +251,116 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
                 }
             }
         },
+        floatingActionButton = {
+            if (page == "inbox" && ready && selectedNotice == null) {
+                FloatingActionButton(onClick = { page = "compose" }, containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary) {
+                    Icon(painterResource(R.drawable.gc_plus), "Compose notification")
+                }
+            }
+        },
         bottomBar = {
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                GoreeFloatingNavigationBar(destinations, page, { page = it }, Modifier.widthIn(max = 600.dp))
+                GoreeFloatingNavigationBar(destinations, page, { page = it; selectedNoticeKey = null }, Modifier.widthIn(max = 600.dp))
             }
         }
     ) { padding ->
         Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding), contentAlignment = Alignment.TopCenter) {
-            key(page) {
+            key(page, if (page == "inbox") selectedNoticeKey else null) {
                 Column(Modifier.widthIn(max = 720.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    verticalArrangement = Arrangement.spacedBy(if (page == "inbox") 8.dp else 16.dp)) {
                     when (page) {
                         "inbox" -> {
-                            Text("Inbox", style = MaterialTheme.typography.headlineLarge)
-                            Text(if (ready) "${filtered.size} of ${messages.size} recent notifications" else "Private notifications, in one place.",
-                                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            if (messages.isNotEmpty()) {
-                                Text("$unreadCount unread · Session only", style = MaterialTheme.typography.labelLarge)
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    listOf("All", "Unread", "Starred").forEach { mode ->
-                                        FilterChip(selected = inboxMode == mode, onClick = { inboxMode = mode }, label = { Text(mode) })
+                            val detail = selectedNotice
+                            if (detail != null && requested) {
+                                MessageDetail(
+                                    notice = detail,
+                                    read = InboxMarks.key(detail) in marks.read,
+                                    starred = InboxMarks.key(detail) in marks.starred,
+                                    muted = detail.topic in mutedTopics,
+                                    canMute = !backgroundEnabled,
+                                    onBack = { selectedNoticeKey = null },
+                                    onRead = { marks = marks.toggleRead(detail) },
+                                    onStar = { marks = marks.toggleStar(detail) },
+                                    onMute = {
+                                        mutedTopics = if (detail.topic in mutedTopics) mutedTopics - detail.topic else mutedTopics + detail.topic
+                                    },
+                                    onTopic = {
+                                        filterTopic = detail.topic; inboxMode = "All"; search = ""; minimumPriority = 1
+                                        showFilters = true; selectedNoticeKey = null
+                                    }
+                                )
+                            } else {
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text("Inbox", style = MaterialTheme.typography.headlineLarge)
+                                        Text(if (requested) "$unreadCount unread · Session only" else "Private messages",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    if (requested) {
+                                        TextButton(onClick = { showFilters = !showFilters }) {
+                                            Text(if (showFilters) "Close search" else "Search")
+                                        }
                                     }
                                 }
-                                TextButton(enabled = unreadCount > 0, onClick = { marks = marks.markAll(messages) }) { Text("Mark all read") }
+                                if (requested) {
+                                    InboxModeBar(inboxMode, onMode = { inboxMode = it }, unreadCount = unreadCount,
+                                        onMarkAll = { marks = marks.markAll(messages) })
+                                    if (showFilters) {
+                                        NotifyPanel {
+                                            OutlinedTextField(value = search, onValueChange = { search = it.take(160) },
+                                                label = { Text("Search messages") }, singleLine = true,
+                                                modifier = Modifier.fillMaxWidth())
+                                            TopicSelector("Topic", subscribed, filterTopic, true, true) { filterTopic = it }
+                                            Text("Minimum priority: $minimumPriority", style = MaterialTheme.typography.labelMedium)
+                                            Slider(value = minimumPriority.toFloat(), onValueChange = { minimumPriority = it.toInt() },
+                                                valueRange = 1f..5f, steps = 3)
+                                            TextButton(onClick = { search = ""; minimumPriority = 1; filterTopic = ""; inboxMode = "All" }) { Text("Clear filters") }
+                                        }
+                                    } else if (search.isNotBlank() || filterTopic.isNotEmpty() || minimumPriority > 1) {
+                                        TextButton(onClick = { showFilters = true }) { Text("Filters active · ${filtered.size} matches") }
+                                    }
+                                }
+                                when {
+                                    failed -> NotifyEmptyState("Sign-in failed", "No topic was accepted. Check account and topic permissions.", R.drawable.gc_bell) {
+                                        Button(onClick = { page = "settings" }) { Text("Review connection") }
+                                    }
+                                    requested && !ready && messages.isEmpty() -> NotifyEmptyState("Waiting for connection", "No subscription has been confirmed yet.", R.drawable.gc_bell) {
+                                        OutlinedButton(onClick = { page = "settings" }) { Text("Connection settings") }
+                                    }
+                                    !requested -> NotifyEmptyState("Your inbox is ready", "Connect to your private notification server to receive messages.", R.drawable.gc_bell) {
+                                        Button(onClick = { page = "settings" }) { Text("Set up connection") }
+                                    }
+                                    messages.isEmpty() -> MessageInboxEmpty("No messages yet", "New notifications will appear here.")
+                                    filtered.isEmpty() -> {
+                                        MessageInboxEmpty("No matching messages", "Try another search or clear your filters.")
+                                        TextButton(onClick = { search = ""; filterTopic = ""; minimumPriority = 1; inboxMode = "All" }) { Text("Clear filters") }
+                                    }
+                                    else -> {
+                                        var lastDay: String? = null
+                                        filtered.forEach { notice ->
+                                            val day = InboxPresentation.day(notice.createdAt)
+                                            if (day != lastDay) {
+                                                Text(day, Modifier.padding(top = 8.dp, bottom = 2.dp),
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                lastDay = day
+                                            }
+                                            key(InboxMarks.key(notice)) {
+                                                MessageInboxRow(notice, unread = InboxMarks.key(notice) !in marks.read,
+                                                    starred = InboxMarks.key(notice) in marks.starred,
+                                                    muted = notice.topic in mutedTopics,
+                                                    onOpen = {
+                                                        marks = marks.markRead(notice)
+                                                        selectedNoticeKey = InboxMarks.key(notice)
+                                                    })
+                                            }
+                                        }
+                                    }
+                                }
+                                if (ready) Spacer(Modifier.height(76.dp))
                             }
-                            if (ready) {
-                                Button(onClick = { page = "compose" }, modifier = Modifier.fillMaxWidth()) {
-                                    Icon(painterResource(R.drawable.gc_plus), null)
-                                    Spacer(Modifier.width(8.dp)); Text("New notification")
-                                }
-                                OutlinedButton(onClick = { showFilters = !showFilters }) {
-                                    Text(if (showFilters) "Hide filters" else "Search and filter")
-                                }
-                                if (showFilters) {
-            OutlinedTextField(value = search, onValueChange = { search = it.take(160) },
-                label = { Text("Search inbox") }, singleLine = true,
-                modifier = Modifier.fillMaxWidth())
-            TopicSelector("Filter topic", subscribed, filterTopic, ready, true) { filterTopic = it }
-            Text("Minimum priority: $minimumPriority")
-            Slider(value = minimumPriority.toFloat(), onValueChange = { minimumPriority = it.toInt() },
-                valueRange = 1f..5f, steps = 3)
-            OutlinedButton(onClick = { search = ""; minimumPriority = 1; filterTopic = ""; inboxMode = "All" }) { Text("Clear filters") }
-
-                                }
-                            }
-            if (failed) {
-                NotifyEmptyState("Sign-in failed", "No topic was accepted. Check the account and topic permission in Settings.", R.drawable.gc_bell) { Button(onClick = { page = "settings" }) { Text("Review connection") } }
-            } else if (requested && !ready && messages.isEmpty()) {
-                NotifyEmptyState("Waiting for connection", "No subscription has been confirmed yet.", R.drawable.gc_bell) { OutlinedButton(onClick = { page = "settings" }) { Text("Connection settings") } }
-            } else if (!requested) {
-                NotifyEmptyState("Your inbox is ready", "Connect to your private notification server to start receiving messages.", R.drawable.gc_bell) { Button(onClick = { page = "settings" }) { Text("Set up connection") } }
-            } else if (messages.isEmpty()) {
-                NotifyEmptyState("No notifications yet", "Messages will appear here after they are received. Check the connection status above.", R.drawable.gc_bell) {}
-            } else if (filtered.isEmpty()) {
-                NotifyEmptyState("No matching notifications", "Try clearing the search or filters.", R.drawable.gc_list) { TextButton(onClick = { search = ""; filterTopic = ""; minimumPriority = 1; inboxMode = "All" }) { Text("Clear filters") } }
-            } else {
-                filtered.forEach { notice ->
-                    Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text("#${notice.topic} · Priority ${notice.priority}", style = MaterialTheme.typography.labelMedium)
-                            if (notice.title.isNotBlank()) {
-                                Text(notice.title, style = MaterialTheme.typography.titleMedium)
-                            }
-                            Text(notice.body, style = MaterialTheme.typography.bodyMedium)
-                            if (notice.tags.isNotEmpty()) Text(notice.tags.joinToString(" · ") { "#$it" },
-                                style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-                            Text(notice.createdAt, style = MaterialTheme.typography.labelSmall)
-                            val key = InboxMarks.key(notice)
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                TextButton(onClick = { marks = marks.toggleRead(notice) }) {
-                                    Text(if (key in marks.read) "Mark unread" else "Mark read")
-                                }
-                                TextButton(onClick = { marks = marks.toggleStar(notice) }) {
-                                    Text(if (key in marks.starred) "Unstar" else "Star")
-                                }
-                            }
-                        }
-                    }
-                }
-            }
                         }
                         "topics" -> {
                             Text("Topics", style = MaterialTheme.typography.headlineLarge)
