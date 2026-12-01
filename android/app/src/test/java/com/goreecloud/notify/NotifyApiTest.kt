@@ -109,4 +109,13 @@ class NotifyApiTest {
         assertTrue(runCatching { NotifyApi.basicCredential("fixture", "bad\npassword") }.isFailure)
     }
 
+    @Test fun rejectsOverLimitConnectionSentinelsWithoutNetwork() {
+        val origin = "https://example.com"
+        val validTopics = (1..8).joinToString(",") { "t" + it + "x".repeat(62) }
+        assertTrue(NotifyApi.validConnection(origin, "x".repeat(256), validTopics))
+        assertFalse(NotifyApi.validConnection(origin, "x".repeat(257), validTopics))
+        assertFalse(NotifyApi.validConnection("https://" + "a".repeat(2041), token, "alpha"))
+        assertFalse(NotifyApi.validConnection(origin, token, "a".repeat(601)))
+    }
+
 }
