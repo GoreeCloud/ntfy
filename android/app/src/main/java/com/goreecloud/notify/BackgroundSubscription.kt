@@ -198,8 +198,8 @@ class BackgroundSubscription : Service() {
                     if (seen.add(notice.topic + ":" + notice.id)) {
                         cursors[notice.topic] = notice.id
                         if (seen.size > 2048) seen.remove(seen.first())
-                        BackgroundSession.update(status,
-                            (listOf(notice) + BackgroundSession.state.value.messages).sortedByDescending { it.createdAt }.take(50))
+                        val next = SessionInbox.append(BackgroundSession.state.value.messages, notice) ?: return@let
+                        BackgroundSession.update(status, next)
                         if (AlertPolicy.allows(notice, config.alerts, config.mutedTopics, config.alertMinimum, start) &&
                             throttle.accept(android.os.SystemClock.elapsedRealtime()) &&
                             manager.areNotificationsEnabled()) {

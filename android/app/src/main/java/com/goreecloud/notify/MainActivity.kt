@@ -306,6 +306,7 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
             val foregroundEpoch = sessionEpoch
             try {
             NotifyApi.subscriptions(server, token, streamList, cursors).collect { event ->
+                if (sessionEpoch != foregroundEpoch) return@collect
                 if (event.open) {
                     online.add(event.topic)
                     if (event.truncated) truncated.add(event.topic)
@@ -319,7 +320,7 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
                     if (seen.add(notice.topic + ":" + notice.id)) {
                         cursors[notice.topic] = notice.id
                         if (seen.size > 2048) seen.remove(seen.first())
-                        messages = (listOf(notice) + messages).sortedByDescending { it.createdAt }.take(50)
+                        messages = SessionInbox.append(messages, notice) ?: return@let
                         if (AlertPolicy.allows(notice, foregroundAlerts, foregroundMuted, foregroundMinimum, sessionStart) &&
                             throttle.accept(android.os.SystemClock.elapsedRealtime())) {
                             onNewMessage()
