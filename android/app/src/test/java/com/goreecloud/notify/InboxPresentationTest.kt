@@ -21,6 +21,10 @@ class InboxPresentationTest {
         assertEquals("#",InboxPresentation.initials("--"))
         assertEquals("Urgent",InboxPresentation.priority(5))
     }
+    @Test fun allFivePriorityLabelsMatchTheProtocol() {
+        assertEquals(listOf("Minimum", "Low", "Normal", "High", "Urgent"),
+            (1..5).map(InboxPresentation::priority))
+    }
     @Test fun openingNoticeIsIdempotentAndSearchMatchesTopic() {
         val a = Notice("same","Title","Body",3,"","goreecloud-alerts")
         val b = a.copy(topic="general")

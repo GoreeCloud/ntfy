@@ -23,6 +23,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.platform.LocalContext
@@ -423,8 +425,9 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
                                                 label = { Text("Search messages") }, singleLine = true,
                                                 modifier = Modifier.fillMaxWidth())
                                             TopicSelector("Topic", subscribed, filterTopic, true, true) { filterTopic = it }
-                                            Text("Minimum priority: $minimumPriority", style = MaterialTheme.typography.labelMedium)
+                                            Text("Minimum priority: ${InboxPresentation.priority(minimumPriority)} ($minimumPriority)", style = MaterialTheme.typography.labelMedium)
                                             Slider(value = minimumPriority.toFloat(), onValueChange = { minimumPriority = it.toInt() },
+                                                modifier = Modifier.semantics { contentDescription = "Minimum message priority"; stateDescription = InboxPresentation.priority(minimumPriority) },
                                                 valueRange = 1f..5f, steps = 3)
                                             TextButton(onClick = { search = ""; minimumPriority = 1; filterTopic = ""; inboxMode = "All" }) { Text("Clear filters") }
                                         }
@@ -501,8 +504,10 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
                                             }, style = MaterialTheme.typography.bodySmall)
                                         }
                                         if (accountTopics != null && requested) TextButton(enabled = !syncBusy && !loginBusy,
+                                            modifier = Modifier.semantics { contentDescription = "Remove account topic $name" },
                                             onClick = { pendingRemoval = name }) { Text("Remove") }
                                         else if (!connected && !loginBusy) TextButton(enabled = localTopics.size > 1,
+                                            modifier = Modifier.semantics { contentDescription = "Remove local topic $name" },
                                             onClick = { topic = localTopics.filter { it != name }.joinToString(",") }) { Text("Remove") }
                                     }
                                 }
@@ -558,8 +563,9 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
                 label = { Text("Tags (optional)") }, placeholder = { Text("backup, family") },
                 supportingText = { Text("Up to 8 unique tags, letters, numbers, hyphens or underscores.") },
                 isError = !validTags, modifier = Modifier.fillMaxWidth(), singleLine = true)
-            Text("Priority: $priority", style = MaterialTheme.typography.bodyMedium)
+            Text("Priority: ${InboxPresentation.priority(priority)} ($priority)", style = MaterialTheme.typography.bodyMedium)
             Slider(value = priority.toFloat(), onValueChange = { priority = it.toInt() },
+                modifier = Modifier.semantics { contentDescription = "Notification priority"; stateDescription = InboxPresentation.priority(priority) },
                 valueRange = 1f..5f, steps = 3, enabled = ready && !sending)
             Button(
                 enabled = ready && publishTopic in liveTopics && body.isNotBlank() && body.length <= 4096 && title.length <= 160 && validTags && !sending,
@@ -735,6 +741,7 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
                 Text("Private OS alerts", Modifier.weight(1f))
                 Switch(
                     checked = alertsEnabled,
+                    modifier = Modifier.semantics { contentDescription = "Private OS alerts" },
                     onCheckedChange = {
                         alertsEnabled = it
                         if (!it && BackgroundSession.config == null) foregroundManager.cancel(1702)
@@ -747,13 +754,15 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
                 style = MaterialTheme.typography.bodySmall
             )
             if (alertsEnabled) {
-                Text("Alert minimum priority: $alertMinimum")
+                Text("Alert minimum priority: ${InboxPresentation.priority(alertMinimum)} ($alertMinimum)")
                 Slider(value = alertMinimum.toFloat(), onValueChange = { alertMinimum = it.toInt() },
+                    modifier = Modifier.semantics { contentDescription = "Minimum alert priority"; stateDescription = InboxPresentation.priority(alertMinimum) },
                     valueRange = 1f..5f, steps = 3, enabled = !connected || !backgroundEnabled)
                 subscribed.forEach { name ->
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Text("Mute #$name", Modifier.weight(1f))
                         Switch(checked = name in mutedTopics, enabled = !connected || !backgroundEnabled,
+                            modifier = Modifier.semantics { contentDescription = "Mute topic $name" },
                             onCheckedChange = { mutedTopics = if (it) mutedTopics + name else mutedTopics - name })
                     }
                 }
@@ -816,7 +825,8 @@ private fun NotifyTopBar(
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 val searchContent: @Composable () -> Unit = {
-                    if (showSearch) TextButton(onClick = onToggleFilters) {
+                    if (showSearch) TextButton(onClick = onToggleFilters,
+                        modifier = Modifier.semantics { stateDescription = if (filtersVisible) "Expanded" else "Collapsed" }) {
                         Text(if (filtersVisible) "Close search" else "Search")
                     }
                 }
