@@ -21,7 +21,11 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -353,14 +357,20 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
         containerColor = MaterialTheme.colorScheme.background,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
-            Surface(color = MaterialTheme.colorScheme.background) {
-                Column(Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
-                    .padding(horizontal = 20.dp, vertical = 12.dp)) {
-                    Text("NTFY", style = MaterialTheme.typography.titleLarge)
-                    Text(status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 3, overflow = TextOverflow.Ellipsis)
-                }
-            }
+            val inInboxList = page == "inbox" && (selectedNotice == null || !requested)
+            NotifyTopBar(
+                title = if (page == "inbox" && !inInboxList) "Notification"
+                    else when (page) {
+                        "inbox" -> "Inbox"
+                        "topics" -> "Topics"
+                        "compose" -> "Compose"
+                        else -> "Settings"
+                    },
+                status = status,
+                showSearch = inInboxList && requested,
+                filtersVisible = showFilters,
+                onToggleFilters = { showFilters = !showFilters }
+            )
         },
         floatingActionButton = {
             if (page == "inbox" && ready && selectedNotice == null) {
@@ -378,7 +388,8 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
     ) { padding ->
         Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding), contentAlignment = Alignment.TopCenter) {
             key(page, if (page == "inbox") selectedNoticeKey else null) {
-                Column(Modifier.widthIn(max = 720.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp),
+                Column(Modifier.widthIn(max = 720.dp).fillMaxWidth().verticalScroll(rememberScrollState())
+                    .padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 20.dp),
                     verticalArrangement = Arrangement.spacedBy(if (page == "inbox") 8.dp else 16.dp)) {
                     when (page) {
                         "inbox" -> {
@@ -402,19 +413,9 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
                                     }
                                 )
                             } else {
-                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                    Column(Modifier.weight(1f)) {
-                                        Text("Inbox", style = MaterialTheme.typography.headlineLarge)
-                                        Text(if (requested) "$unreadCount unread · Session only" else "Private messages",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    }
-                                    if (requested) {
-                                        TextButton(onClick = { showFilters = !showFilters }) {
-                                            Text(if (showFilters) "Close search" else "Search")
-                                        }
-                                    }
-                                }
+                                Text(if (requested) "$unreadCount unread · Session only" else "Private messages",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 if (requested) {
                                     InboxModeBar(inboxMode, onMode = { inboxMode = it }, unreadCount = unreadCount,
                                         onMarkAll = { marks = marks.markAll(messages) })
@@ -424,8 +425,9 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
                                                 label = { Text("Search messages") }, singleLine = true,
                                                 modifier = Modifier.fillMaxWidth())
                                             TopicSelector("Topic", subscribed, filterTopic, true, true) { filterTopic = it }
-                                            Text("Minimum priority: $minimumPriority", style = MaterialTheme.typography.labelMedium)
+                                            Text("Minimum priority: ${InboxPresentation.priority(minimumPriority)} ($minimumPriority)", style = MaterialTheme.typography.labelMedium)
                                             Slider(value = minimumPriority.toFloat(), onValueChange = { minimumPriority = it.toInt() },
+                                                modifier = Modifier.semantics { contentDescription = "Minimum message priority"; stateDescription = InboxPresentation.priority(minimumPriority) },
                                                 valueRange = 1f..5f, steps = 3)
                                             TextButton(onClick = { search = ""; minimumPriority = 1; filterTopic = ""; inboxMode = "All" }) { Text("Clear filters") }
                                         }
@@ -476,7 +478,6 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
                             }
                         }
                         "topics" -> {
-                            Text("Topics", style = MaterialTheme.typography.headlineLarge)
                             Text("Manage your subscription topics.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                             NotifyPanel {
                                 Text(if (accountTopics != null) "Synced account topics" else if (requested) "Local / pending topics" else "Configured topics", style = MaterialTheme.typography.titleMedium)
@@ -503,8 +504,10 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
                                             }, style = MaterialTheme.typography.bodySmall)
                                         }
                                         if (accountTopics != null && requested) TextButton(enabled = !syncBusy && !loginBusy,
+                                            modifier = Modifier.semantics { contentDescription = "Remove account topic $name" },
                                             onClick = { pendingRemoval = name }) { Text("Remove") }
                                         else if (!connected && !loginBusy) TextButton(enabled = localTopics.size > 1,
+                                            modifier = Modifier.semantics { contentDescription = "Remove local topic $name" },
                                             onClick = { topic = localTopics.filter { it != name }.joinToString(",") }) { Text("Remove") }
                                     }
                                 }
@@ -541,7 +544,6 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
                             }
                         }
                         "compose" -> {
-                            Text("Compose", style = MaterialTheme.typography.headlineLarge)
                             if (!ready) {
                                 NotifyEmptyState(if (failed) "Sign-in failed" else "Connect to publish", "A live subscription is required before publishing.", R.drawable.gc_plus) {
                                     Button(onClick = { page = "settings" }) { Text("Set up connection") }
@@ -561,8 +563,9 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
                 label = { Text("Tags (optional)") }, placeholder = { Text("backup, family") },
                 supportingText = { Text("Up to 8 unique tags, letters, numbers, hyphens or underscores.") },
                 isError = !validTags, modifier = Modifier.fillMaxWidth(), singleLine = true)
-            Text("Priority: $priority", style = MaterialTheme.typography.bodyMedium)
+            Text("Priority: ${InboxPresentation.priority(priority)} ($priority)", style = MaterialTheme.typography.bodyMedium)
             Slider(value = priority.toFloat(), onValueChange = { priority = it.toInt() },
+                modifier = Modifier.semantics { contentDescription = "Notification priority"; stateDescription = InboxPresentation.priority(priority) },
                 valueRange = 1f..5f, steps = 3, enabled = ready && !sending)
             Button(
                 enabled = ready && publishTopic in liveTopics && body.isNotBlank() && body.length <= 4096 && title.length <= 160 && validTags && !sending,
@@ -599,7 +602,6 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
                             }
                         }
                         else -> {
-                            Text("Settings", style = MaterialTheme.typography.headlineLarge)
                             Text("Connection, privacy and delivery.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                             NotifyPanel {
             Text("Connection", style = MaterialTheme.typography.titleMedium)
@@ -739,6 +741,7 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
                 Text("Private OS alerts", Modifier.weight(1f))
                 Switch(
                     checked = alertsEnabled,
+                    modifier = Modifier.semantics { contentDescription = "Private OS alerts" },
                     onCheckedChange = {
                         alertsEnabled = it
                         if (!it && BackgroundSession.config == null) foregroundManager.cancel(1702)
@@ -751,13 +754,15 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
                 style = MaterialTheme.typography.bodySmall
             )
             if (alertsEnabled) {
-                Text("Alert minimum priority: $alertMinimum")
+                Text("Alert minimum priority: ${InboxPresentation.priority(alertMinimum)} ($alertMinimum)")
                 Slider(value = alertMinimum.toFloat(), onValueChange = { alertMinimum = it.toInt() },
+                    modifier = Modifier.semantics { contentDescription = "Minimum alert priority"; stateDescription = InboxPresentation.priority(alertMinimum) },
                     valueRange = 1f..5f, steps = 3, enabled = !connected || !backgroundEnabled)
                 subscribed.forEach { name ->
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Text("Mute #$name", Modifier.weight(1f))
                         Switch(checked = name in mutedTopics, enabled = !connected || !backgroundEnabled,
+                            modifier = Modifier.semantics { contentDescription = "Mute topic $name" },
                             onCheckedChange = { mutedTopics = if (it) mutedTopics + name else mutedTopics - name })
                     }
                 }
@@ -789,6 +794,56 @@ private fun NotifyScreen(onNewMessage: () -> Unit) {
 
                             }
                         }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NotifyTopBar(
+    title: String,
+    status: String,
+    showSearch: Boolean,
+    filtersVisible: Boolean,
+    onToggleFilters: () -> Unit
+) {
+    Surface(color = MaterialTheme.colorScheme.background) {
+        Box(Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top)),
+            contentAlignment = Alignment.TopCenter) {
+            BoxWithConstraints(Modifier.widthIn(max = 720.dp).fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 8.dp)) {
+                // Preserve full connection diagnostics at narrow widths and larger font sizes.
+                val stacked = maxWidth < 320.dp || LocalDensity.current.fontScale >= 1.3f || status.length > 32
+                val titleContent: @Composable () -> Unit = {
+                    Text(title, style = MaterialTheme.typography.headlineSmall,
+                        modifier = Modifier.semantics { heading() })
+                }
+                val statusContent: @Composable (Modifier) -> Unit = { modifier ->
+                    Text(status, modifier = modifier, style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                val searchContent: @Composable () -> Unit = {
+                    if (showSearch) TextButton(onClick = onToggleFilters,
+                        modifier = Modifier.semantics { stateDescription = if (filtersVisible) "Expanded" else "Collapsed" }) {
+                        Text(if (filtersVisible) "Close search" else "Search")
+                    }
+                }
+                if (stacked) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.weight(1f)) { titleContent() }
+                            searchContent()
+                        }
+                        statusContent(Modifier.fillMaxWidth())
+                    }
+                } else {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        titleContent()
+                        statusContent(Modifier.weight(1f))
+                        searchContent()
                     }
                 }
             }
