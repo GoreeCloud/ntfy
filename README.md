@@ -20,7 +20,7 @@ Use a private HTTPS ntfy instance with topic ACLs and least-privilege access tok
 
 ## Provenance and licensing
 
-Apache-2.0 GoreeCloud client code adapted from preserved local November 25 source, Android 7f6aeb7066bcc047c8b808eedacf501c87716e8d and Linux 5f94c5e9b724d27a09bf12daee09210517faab4a. The previous custom backend, CLI and web client are deliberately excluded; no ntfy implementation source is copied. GoreeCloud UI source and tokens are MIT-licensed and separately attributed in docs. Dependencies retain their licenses. See [protocol and limitations](docs/protocol.md).
+[Apache-2.0](LICENSE) GoreeCloud client code adapted from preserved local November 25 source, Android 7f6aeb7066bcc047c8b808eedacf501c87716e8d and Linux 5f94c5e9b724d27a09bf12daee09210517faab4a. The previous custom backend, CLI and web client are deliberately excluded; no ntfy implementation source is copied. GoreeCloud UI source and tokens are MIT-licensed and separately attributed in docs. Dependencies retain their licenses. See [protocol and limitations](docs/protocol.md).
 
 ## Verification and artifacts
 
